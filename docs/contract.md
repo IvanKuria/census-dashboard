@@ -21,14 +21,14 @@ Users: researchers (like Prof. Rocha) and extension staff. Precision first; exac
 Every label must be plain English; `help` only where a term needs it; definitions cite NASS.
 
 ## API (data-api agent): `python3 api/server.py` on http://localhost:5535, JSON, CORS open for localhost
-Filters (query params, all optional, repeatable where noted): `topic`, `commodity`, `measure`, `who`, `breakdown`, `level` (national|state|county), `state` (alpha, e.g. CA), `county` (5-digit FIPS), `year`, `q` (free text).
+Filters (query params, all optional, EVERY one repeatable: OR within a dim, AND across dims): `topic`, `commodity`, `measure`, `who`, `breakdown`, `level` (national|state|county), `state` (alpha, e.g. CA), `county` (5-digit FIPS), `year`, `series` (id from /api/series), `q` (free text).
 
 1. `GET /api/facets?<filters>`
    `{ "series": 1234, "facets": { "<dim>": [ { "value": "<raw>", "label": "<plain>", "count": 12 } ] } }`
-   dims: topic, commodity, measure, who, breakdown, level, year, state. Count = distinct series matching all OTHER filters (standard faceting). Values with count 0 omitted. Sorted by count desc, except year (desc) and who/category (label order).
+   dims: topic, commodity, measure, who, breakdown, level, year, state, and county (value FIPS, label county name) when a state is filtered. Count = distinct series matching all OTHER filters (standard faceting). Values with count 0 omitted. Sorted by count desc, except year (desc) and who/category (label order).
 2. `GET /api/suggest?q=<text>` -> `[ { "dim": "who|commodity|state|county|topic|measure|breakdown|year", "value": "...", "label": "...", "detail": "County, California", "count": 12 } ]`
    Recognises several things in one query ("female fresno almonds" -> who Female, county 06019, commodity ALMONDS). Ambiguous places return each option (Washington state vs Washington County, IA...). At most 12.
-3. `GET /api/series?<filters>&limit=50` -> `[ { "id": "<stable id>", "label": "<plain title>", "nass": { "short_desc": "...", "domain": "..." }, "unit": "acres", "years": [2022, 2017], "levels": ["national","state","county"], "categories": 9 } ]`, most relevant first.
+3. `GET /api/series?<filters>&limit=50` -> `{ "total": N, "items": [ { "id": "<stable id>", "label": "<plain title>", "nass": { "short_desc": "...", "domain": "..." }, "unit": "acres", "years": [2022, 2017], "levels": ["national","state","county"], "categories": 9 } ] }`, most relevant first.
 4. `GET /api/table?series=<id>&rows=place|year|category&cols=none|year|category&level=state|county&state=CA&year=2022&who=...`
    -> `{ "title": "...", "nass": {...}, "unit": "...", "rows": [ { "key": "06019", "label": "Fresno", "kind": "county", "fips": "06019", "state": "CA" } ], "cols": [ { "key": "2022", "label": "2022" } ], "cells": [[ { "value": 589673, "code": null, "cv": 2.1 } ]], "total": { ... }, "quickstats_url": "https://quickstats.nass.usda.gov/...", "notes": ["..."] }`
 5. `GET /api/csv?<same as table>` -> text/csv with the NASS text, codes kept as printed.
