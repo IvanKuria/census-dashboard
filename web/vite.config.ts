@@ -6,5 +6,6 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': path.resolve(__dirname, './src') } },
-  server: { port: 5536, strictPort: true, proxy: { '/api': 'http://localhost:5535' } },
+  // API_PORT=5537 points at the stand-in (scripts/devserver.py) while the real API (5535) is being built.
+  server: { port: 5536, strictPort: true, proxy: { '/api': `http://localhost:${process.env.API_PORT ?? 5535}` } },
 });

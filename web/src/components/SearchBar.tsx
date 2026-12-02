@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type Suggestion } from '@/lib/api';
+import { toApiError } from '@/lib/errors';
 import { cn } from '@/lib/utils';
 import { TITLES } from './Cascade';
 import { PlaceAvatar } from './PlaceAvatar';
@@ -10,12 +11,15 @@ export function SearchBar({ onPick }: { onPick: (s: Suggestion) => void }) {
   const [items, setItems] = useState<Suggestion[]>([]);
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
+  const [failed, setFailed] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (q.trim().length < 2) { setItems([]); return; }
     const ctl = new AbortController();
-    const t = setTimeout(() => api.suggest(q, ctl.signal).then(s => { setItems(s); setHi(0); }).catch(() => {}), 140);
+    const t = setTimeout(() => api.suggest(q, ctl.signal)
+      .then(s => { setItems(s); setHi(0); setFailed(false); })
+      .catch(e => { if (toApiError(e, ctl.signal)) { setItems([]); setFailed(true); } }), 140);
     return () => { clearTimeout(t); ctl.abort(); };
   }, [q]);
 
@@ -42,6 +46,11 @@ export function SearchBar({ onPick }: { onPick: (s: Suggestion) => void }) {
         className="w-full h-11 px-4 rounded-md border border-input bg-background text-[15px] outline-none placeholder:text-muted-foreground focus:border-[var(--accent-ink)] focus:ring-3 focus:ring-[color-mix(in_oklch,var(--accent-ink)_15%,transparent)]"
       />
       <kbd className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground border border-border rounded px-1.5">/</kbd>
+      {open && q.trim().length >= 2 && (failed || items.length === 0) && (
+        <div className="absolute z-30 mt-1 w-full rounded-md border border-border bg-popover px-3 py-2 text-[13px] text-muted-foreground shadow-md">
+          {failed ? "Search isn't available right now. Use the columns below." : `Nothing found for "${q.trim()}". Try a crop, a state, a county, or a group like women.`}
+        </div>
+      )}
       {open && items.length > 0 && (
         <ul className="absolute z-30 mt-1 w-full max-h-[360px] overflow-auto rounded-md border border-border bg-popover p-1 shadow-md">
           {items.map((s, i) => (

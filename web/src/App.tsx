@@ -2,7 +2,8 @@ import { useCallback, useMemo, useState } from 'react';
 import { api, params, type ColsBy, type Dim, type Filters, type RowsBy, type Suggestion } from '@/lib/api';
 import { clear, only, read, toggle, write, type UrlState, type View } from '@/lib/url';
 import { useFetch } from '@/lib/useFetch';
-import { Cascade, ORDER } from '@/components/Cascade';
+import { Cascade, ORDER, TITLES } from '@/components/Cascade';
+import { Boundary, ErrorNote } from '@/components/Problem';
 import { Pills } from '@/components/Pills';
 import { SearchBar } from '@/components/SearchBar';
 import { DataView } from '@/components/DataView';
@@ -47,7 +48,10 @@ export default function App() {
   ].filter(Boolean).join(' ');
   const setView = (v: Partial<View>) => commit({ ...state, view: { ...view, ...v } });
 
-  const down = facets.error && !facets.data;
+  // Picks that match nothing any more (an old link or saved search): name them and offer to drop them.
+  const gone = facets.data ? ORDER.flatMap(d => (d === 'series' ? [] : (filters[d] ?? []).filter(v => !facets.data!.facets[d]?.some(o => o.value === v)).map(v => ({ d, v })))) : [];
+  const dropGone = () => { let f = filters; for (const g of gone) f = toggle(f, g.d, g.v); setFilters(f); };
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="border-b border-border">
@@ -61,26 +65,43 @@ export default function App() {
       </header>
 
       <main className="max-w-[1440px] mx-auto px-6 py-5 space-y-4">
-        <SearchBar onPick={onPick} />
-        {down && <p className="text-[13px] text-red-700">The data service isn't answering on port 5535. ({facets.error})</p>}
+        <Boundary name="search"><SearchBar onPick={onPick} /></Boundary>
+        {facets.error && <ErrorNote error={facets.error} onRetry={facets.retry} />}
+        {series.error && !facets.error && <ErrorNote error={series.error} onRetry={series.retry} />}
+        {gone.length > 0 && (
+          <div role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-[13px] text-amber-950">
+            These picks match nothing with the others: {gone.map(g => `${TITLES[g.d]} ${g.v}`).join(', ')}.
+            <button onClick={dropGone} className="ml-2 underline underline-offset-2">Remove them</button>
+          </div>
+        )}
+        <Boundary name="picks">
         <Pills
           filters={filters} facets={facets.data} series={series.data}
           onFocus={setActive} onClear={d => setFilters(clear(filters, d))} onClearAll={() => { setFilters({}); setActive('topic'); }}
         />
+        </Boundary>
         <div className="flex items-center justify-between text-[12.5px] text-muted-foreground">
-          <span>{facets.data ? `${facets.data.series.toLocaleString()} statistics match` : facets.loading ? 'Loading' : ''}</span>
+          <span>
+            {facets.data ? `${facets.data.series.toLocaleString()} statistics match` : facets.loading ? 'Loading' : ''}
+            {facets.data?.series === 0 && <button onClick={() => { setFilters({}); setActive('topic'); }} className="ml-2 underline underline-offset-2">Start over</button>}
+          </span>
           <span>Click a name to pick it. Tick boxes to pick several.</span>
         </div>
-        <Cascade
-          filters={filters} facets={facets.data} series={series.data}
-          active={active} setActive={setActive} onOnly={onOnly} onToggle={onToggle} onClear={d => setFilters(clear(filters, d))}
-        />
+        <Boundary name="columns">
+          <Cascade
+            filters={filters} facets={facets.data} series={series.data}
+            active={active} setActive={setActive} onOnly={onOnly} onToggle={onToggle} onClear={d => setFilters(clear(filters, d))}
+          />
+        </Boundary>
 
         <div className="pt-4">
-          {one
-            ? <DataView data={table.data} loading={table.loading} error={table.error} rows={rows} cols={cols} cv={view.cv} setView={setView} note={note}
-                csvUrl={tableFilters ? api.csvUrl(tableFilters, rows, cols) : '#'} />
-            : <p className="text-[13px] text-muted-foreground">{series.data && series.data.total > 1 ? `Pick one of the ${series.data.total.toLocaleString()} statistics in the Statistic column to see the numbers.` : ''}</p>}
+          <Boundary name="table">
+            {one
+              ? <DataView data={table.stale ? undefined : table.data} loading={table.loading} error={table.error} onRetry={table.retry}
+                  rows={rows} cols={cols} cv={view.cv} setView={setView} note={note}
+                  csvUrl={tableFilters ? api.csvUrl(tableFilters, rows, cols) : null} />
+              : <p className="text-[13px] text-muted-foreground">{series.data && series.data.total > 1 ? `Pick one of the ${series.data.total.toLocaleString()} statistics in the Statistic column to see the numbers.` : ''}</p>}
+          </Boundary>
         </div>
       </main>
 

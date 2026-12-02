@@ -1,5 +1,8 @@
 import { useState } from 'react';
-import type { Cell, ColsBy, RowsBy, TableData } from '@/lib/api';
+import { downloadCsv, type Cell, type ColsBy, type RowsBy, type TableData } from '@/lib/api';
+import { toApiError, type ApiError } from '@/lib/errors';
+import { copyText } from '@/lib/clipboard';
+import { ErrorNote } from './Problem';
 import { cn } from '@/lib/utils';
 import { PlaceAvatar } from './PlaceAvatar';
 
@@ -36,13 +39,22 @@ const Seg = <T extends string>({ value, options, onChange, label }: { value: T; 
   </label>
 );
 
-export function DataView({ data, loading, error, rows, cols, cv, setView, csvUrl, note }: {
-  data?: TableData; loading: boolean; error?: string; rows: RowsBy; cols: ColsBy; cv: boolean;
-  setView: (v: { rows?: RowsBy; cols?: ColsBy; cv?: boolean }) => void; csvUrl: string; note?: string;
+export function DataView({ data, loading, error, onRetry, rows, cols, cv, setView, csvUrl, note }: {
+  data?: TableData; loading: boolean; error?: ApiError; onRetry: () => void; rows: RowsBy; cols: ColsBy; cv: boolean;
+  setView: (v: { rows?: RowsBy; cols?: ColsBy; cv?: boolean }) => void; csvUrl: string | null; note?: string;
 }) {
-  const [copied, setCopied] = useState(false);
-  if (error) return <p className="text-[13px] text-red-700">Could not load the table: {error}</p>;
+  const [copied, setCopied] = useState<'ok' | 'fail' | null>(null);
+  const [csv, setCsv] = useState<{ busy: boolean; error?: ApiError }>({ busy: false });
+  if (error && !loading) return <ErrorNote error={error} onRetry={onRetry} />;
   if (!data) return <p className="text-[13px] text-muted-foreground">{loading ? 'Loading the table' : ''}</p>;
+  const nassName = `${data.nass.short_desc}${data.nass.domain && data.nass.domain !== 'TOTAL' ? ` (${data.nass.domain})` : ''}`;
+  const getCsv = async () => {
+    if (!csvUrl) return;
+    setCsv({ busy: true });
+    try { await downloadCsv(csvUrl, `${data.nass.short_desc.slice(0, 60).replace(/[^\w]+/g, '_')}.csv`); setCsv({ busy: false }); }
+    catch (e) { setCsv({ busy: false, error: toApiError(e) ?? undefined }); }
+  };
+  const empty = data.rows.length === 0 || data.cols.length === 0;
 
   const placeRows = data.rows.some(r => r.fips || r.kind === 'state' || r.kind === 'county');
   return (
@@ -51,16 +63,20 @@ export function DataView({ data, loading, error, rows, cols, cv, setView, csvUrl
         <div className="min-w-0 flex-1">
           <h2 className="text-[19px] font-semibold tracking-tight leading-snug">{data.title}</h2>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground">
-            <code className="font-mono text-[11.5px] px-1.5 py-0.5 rounded bg-muted text-foreground/80 break-all">{data.nass.short_desc}{data.nass.domain && data.nass.domain !== 'TOTAL' ? ` | ${data.nass.domain}` : ''}</code>
-            <button onClick={() => { navigator.clipboard.writeText(`${data.nass.short_desc}${data.nass.domain !== 'TOTAL' ? ` (${data.nass.domain})` : ''}`); setCopied(true); setTimeout(() => setCopied(false), 1200); }} className="hover:text-foreground">{copied ? 'Copied' : 'Copy NASS name'}</button>
+            <code className="font-mono text-[11.5px] px-1.5 py-0.5 rounded bg-muted text-foreground/80 break-all select-all">{nassName}</code>
+            <button onClick={async () => { setCopied((await copyText(nassName)) ? 'ok' : 'fail'); setTimeout(() => setCopied(null), 1600); }} className="hover:text-foreground">
+              {copied === 'ok' ? 'Copied' : copied === 'fail' ? "Couldn't copy: select the name and copy it" : 'Copy NASS name'}
+            </button>
             <span>· {data.unit}</span>
           </div>
         </div>
         <div className="flex gap-2">
-          <a href={csvUrl} className="h-8 px-3 inline-flex items-center rounded-md border border-border text-[12.5px] hover:bg-muted">Download CSV</a>
+          <button onClick={getCsv} disabled={!csvUrl || csv.busy || empty} className="h-8 px-3 inline-flex items-center rounded-md border border-border text-[12.5px] hover:bg-muted disabled:opacity-50">{csv.busy ? 'Preparing CSV' : 'Download CSV'}</button>
           {data.quickstats_url && <a href={data.quickstats_url} target="_blank" rel="noreferrer" className="h-8 px-3 inline-flex items-center rounded-md border border-border text-[12.5px] hover:bg-muted">Open in Quick Stats</a>}
         </div>
       </div>
+      {csv.error && <ErrorNote error={csv.error} onRetry={getCsv} compact className="mt-2" />}
+      {error && <ErrorNote error={error} onRetry={onRetry} compact className="mt-2" />}
 
       <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
         <Seg label="Rows" value={rows} onChange={r => setView({ rows: r })} options={[['place', 'Places'], ['year', 'Years'], ['category', 'Categories']]} />
@@ -71,7 +87,8 @@ export function DataView({ data, loading, error, rows, cols, cv, setView, csvUrl
         {note && <span className="text-[12.5px] text-muted-foreground">{note}</span>}
       </div>
 
-      <div className="mt-3 max-h-[640px] overflow-auto rounded-md border border-border">
+      {empty && <p className="mt-3 text-[13px] text-muted-foreground">No numbers for these picks. Try another year or geography.</p>}
+      <div className={cn('mt-3 max-h-[640px] overflow-auto rounded-md border border-border', empty && 'hidden')}>
         <table className="w-full text-[13.5px]">
           <thead className="sticky top-0 bg-background shadow-[0_1px_0_var(--color-border)]">
             <tr>

@@ -33,6 +33,13 @@ Filters (query params, all optional, EVERY one repeatable: OR within a dim, AND 
    -> `{ "title": "...", "nass": {...}, "unit": "...", "rows": [ { "key": "06019", "label": "Fresno", "kind": "county", "fips": "06019", "state": "CA" } ], "cols": [ { "key": "2022", "label": "2022" } ], "cells": [[ { "value": 589673, "code": null, "cv": 2.1 } ]], "total": { ... }, "quickstats_url": "https://quickstats.nass.usda.gov/...", "notes": ["..."] }`
 5. `GET /api/csv?<same as table>` -> text/csv with the NASS text, codes kept as printed.
 
+## Errors (all endpoints)
+- Body: `{ "error": { "code": "bad_param|unknown_series|not_found|too_large|timeout|internal", "message": "plain sentence", "hint": "what to do (optional)", "param": "name (optional)", "request_id": "..." } }`
+- Status: 400 bad_param, 404 unknown_series/not_found, 413 too_large (> 200k cells), 504 timeout (10 s per query), 500 internal. Never a stack trace or SQL in a response; log those to stderr with the request id.
+- Unknown filter VALUES are not errors: 200 with empty results. One bad request never takes the server down.
+- `GET /api/health` -> `{ "ok": true, "rows": N, "built_at": "..." }`.
+- CSV errors return the JSON error with a non-200 status, never a half-written file.
+
 ## Place images (places agent) -> `web/public/places/`
 - `states/<ALPHA>.webp` (flag), `counties/<FIPS>.webp` (free seal/logo/flag) or `counties/<FIPS>.svg` (Census outline silhouette), all square, 64x64 source for 20-24px display.
 - `web/public/places/manifest.json`: `{ "<ALPHA or FIPS>": { "kind": "flag|seal|logo|outline", "src": "/places/...", "credit": "...", "license": "...", "file_url": "https://commons.wikimedia.org/wiki/File:..." } }`

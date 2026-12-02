@@ -1,4 +1,5 @@
 // Client for the DuckDB API (docs/contract.md). Every filter is repeatable: OR within a dim, AND across dims.
+import { fromResponse, toApiError } from './errors';
 
 export const DIMS = ['topic', 'commodity', 'measure', 'who', 'breakdown', 'series', 'level', 'state', 'county', 'year'] as const;
 export type Dim = (typeof DIMS)[number];
@@ -29,10 +30,30 @@ export function params(filters: Filters, extra: Record<string, string | number |
   return p;
 }
 
+const TIME_LIMIT_MS = 20_000; // a little above the server's own 10 s limit, so its clearer message usually wins
+
+// Fetch with a time limit; the caller's abort (a newer pick) and the time limit are told apart in toApiError.
 async function get<T>(path: string, p: URLSearchParams, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(`/api/${path}?${p}`, { signal });
-  if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text().catch(() => '')}`);
-  return res.json() as Promise<T>;
+  const limit = AbortSignal.timeout(TIME_LIMIT_MS);
+  const both = signal ? AbortSignal.any([signal, limit]) : limit;
+  let res: Response;
+  try { res = await fetch(`/api/${path}?${p}`, { signal: both, headers: { Accept: 'application/json' } }); }
+  catch (e) { throw (limit.aborted ? toApiError(Object.assign(new Error('timeout'), { name: 'TimeoutError' })) : toApiError(e, signal)) ?? e; }
+  if (!res.ok) throw await fromResponse(res);
+  try { return (await res.json()) as T; }
+  catch (e) { throw toApiError(e, signal) ?? e; }
+}
+
+/** Download the CSV only if the server produced one; otherwise surface its error instead of saving an error page. */
+export async function downloadCsv(url: string, name: string) {
+  let res: Response;
+  try { res = await fetch(url, { signal: AbortSignal.timeout(60_000) }); }
+  catch (e) { throw toApiError(e) ?? e; }
+  if (!res.ok) throw await fromResponse(res);
+  const blob = await res.blob();
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
 }
 
 export const api = {
