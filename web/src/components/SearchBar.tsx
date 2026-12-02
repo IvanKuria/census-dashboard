@@ -43,9 +43,9 @@ export function SearchBar({ onPick }: { onPick: (s: Suggestion) => void }) {
           if (e.key === 'Escape') { setQ(''); input.current?.blur(); }
         }}
         placeholder="Search, e.g. female producers almonds Fresno"
-        className="w-full h-11 px-4 rounded-md border border-input bg-background text-[15px] outline-none placeholder:text-muted-foreground focus:border-[var(--accent-ink)] focus:ring-3 focus:ring-[color-mix(in_oklch,var(--accent-ink)_15%,transparent)]"
+        className="w-full h-11 pl-4 pr-4 sm:pr-10 rounded-md border border-input bg-background text-[15px] outline-none placeholder:text-muted-foreground focus:border-[var(--accent-ink)] focus:ring-3 focus:ring-[color-mix(in_oklch,var(--accent-ink)_15%,transparent)]"
       />
-      <kbd className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground border border-border rounded px-1.5">/</kbd>
+      <kbd className="hidden sm:block absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground border border-border rounded px-1.5">/</kbd>
       {open && q.trim().length >= 2 && (failed || items.length === 0) && (
         <div className="absolute z-30 mt-1 w-full rounded-md border border-border bg-popover px-3 py-2 text-[13px] text-muted-foreground shadow-md">
           {failed ? "Search isn't available right now. Use the columns below." : `Nothing found for "${q.trim()}". Try a crop, a state, a county, or a group like women.`}
