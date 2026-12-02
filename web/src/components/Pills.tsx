@@ -21,9 +21,9 @@ export function describe(f: Filters, facets?: Facets, series?: SeriesList, shown
   else if (f.state?.length) out.push({ id: 'where', title: 'Where', text: (lv[0] === 'county' ? 'Counties of ' : '') + list('state'), clear: { state: [], county: [], level: [] } });
   if (f.year?.length) out.push({ id: 'when', title: 'When', text: list('year'), clear: { year: [] } });
   else if (shownYear) out.push({ id: 'when', title: 'When', text: `${shownYear} (latest)`, clear: {}, implied: true });
-  if (f.measure?.length) out.push({ id: 'measure', title: 'Measure', text: list('measure'), clear: { measure: [] } });
-  if (f.breakdown?.length) out.push({ id: 'breakdown', title: 'Broken down by', text: list('breakdown'), clear: { breakdown: [] } });
-  if (f.series?.length) out.push({ id: 'series', title: 'Statistic', text: f.series.map(v => series?.items.find(s => s.id === v)?.label ?? v).join(', '), clear: { series: [] } });
+  if (f.measure?.length) out.push({ id: 'measure', title: 'Count', text: list('measure'), clear: { measure: [] } });
+  if (f.breakdown?.length) out.push({ id: 'breakdown', title: 'Split by', text: list('breakdown'), clear: { breakdown: [] } });
+  if (f.series?.length) out.push({ id: 'series', title: 'Table', text: f.series.map(v => series?.items.find(s => s.id === v)?.label ?? v).join(', '), clear: { series: [] } });
   return out;
 }
 

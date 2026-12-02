@@ -45,21 +45,24 @@ export function WhichOne({ filters, facets, series, set }: { filters: Filters; f
   const clear = (d: Dim) => () => set({ ...filters, [d]: [] });
   const list = (d: Dim) => (facets.facets[d] ?? []).filter(i => i.kind !== 'group');
   const rows: { d: Dim; title: string; items: { value: string; label: string; count?: number; detail?: string }[] }[] = [];
-  for (const [d, title] of [['measure', 'Measure'], ['breakdown', 'Broken down by']] as [Dim, string][]) {
+  for (const [d, title] of [['measure', 'Count'], ['breakdown', 'Split by']] as [Dim, string][]) {
     const items = list(d);
     if (items.length > 1 || filters[d]?.length) rows.push({ d, title, items });
   }
   // The statistics themselves once 80 or fewer match: the 10 most common first, the rest behind "Show all".
   if ((series.total > 1 && series.total <= 80) || filters.series?.length) {
-    rows.push({ d: 'series', title: 'Statistic', items: series.items.map(s => ({ value: s.id, label: s.label, detail: `${s.nass.short_desc}${s.nass.domain !== 'TOTAL' ? ` (${s.nass.domain})` : ''}` })) });
+    rows.push({ d: 'series', title: 'Table', items: series.items.map(s => ({ value: s.id, label: s.label, detail: `${s.nass.short_desc}${s.nass.domain !== 'TOTAL' ? ` (${s.nass.domain})` : ''}` })) });
   }
-  if (series.total <= 1 && !rows.some(r => filters[r.d]?.length)) return null;
+  const chosen = rows.some(r => filters[r.d]?.length);
+  // Only once it can help: after What is answered, or when few enough tables are left to choose from.
+  const answeredWhat = !!(filters.topic?.length || filters.commodity?.length);
+  if (!chosen && (series.total <= 1 || (!answeredWhat && series.total > 80))) return null;
   return (
     <section className="rounded-lg border border-border bg-muted/30 px-4 py-3 space-y-2">
       <p className="text-[13px]">
         {series.total > 1
-          ? <><span className="font-medium">{series.total.toLocaleString()} statistics match.</span> <span className="text-muted-foreground">Which one? Pick what differs, or keep narrowing above.</span></>
-          : <span className="text-muted-foreground">Your choices</span>}
+          ? <><span className="font-medium">Narrow it to one table.</span> <span className="text-muted-foreground">{series.total.toLocaleString()} fit your answers so far.</span></>
+          : <span className="text-muted-foreground">Chosen</span>}
       </p>
       {rows.map(r => <Chips key={r.d} title={r.title} items={r.items} selected={filters[r.d] ?? []} onPick={pick(r.d)} onClear={clear(r.d)} />)}
     </section>

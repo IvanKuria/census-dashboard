@@ -29,7 +29,7 @@ interface Props {
 const flat = (ns: Node[], parent?: Node): { n: Node; parent?: Node }[] =>
   ns.flatMap(n => [{ n, parent }, ...flat(n.children ?? [], n)]);
 
-export function TreeColumn({ title, question, nodes, onName, onBox, picked, onClear, unit = 'statistics' }: Props) {
+export function TreeColumn({ title, question, nodes, onName, onBox, picked, onClear, unit = 'tables' }: Props) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const all = useMemo(() => flat(nodes ?? []), [nodes]);

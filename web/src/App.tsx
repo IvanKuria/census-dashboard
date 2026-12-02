@@ -73,7 +73,7 @@ export default function App() {
         </Boundary>
         <div className="flex items-center justify-between text-[12.5px] text-muted-foreground">
           <span>
-            {n !== undefined ? `${n.toLocaleString()} ${n === 1 ? 'statistic matches' : 'statistics match'}` : facets.loading ? 'Loading' : ''}
+            {n !== undefined ? `${n.toLocaleString()} ${n === 1 ? 'table fits' : 'tables fit'} your answers` : facets.loading ? 'Loading' : ''}
             {n === 0 && <button onClick={() => setFilters({})} className="ml-2 underline underline-offset-2">Start over</button>}
           </span>
           <span className="hidden sm:inline">Click a name to pick it. Tick boxes to pick several. Pick a group to compare its members.</span>
@@ -91,7 +91,7 @@ export default function App() {
               ? <DataView data={table.stale ? undefined : table.data} loading={table.loading} error={table.error} onRetry={table.retry}
                   rows={rows} cols={cols} cv={view.cv} setView={setView} note={note}
                   csvUrl={tableFilters ? api.csvUrl(tableFilters, rows, cols) : null} />
-              : <p className="text-[13px] text-muted-foreground">{series.data && series.data.total > 12 ? 'Answer a few more questions above to narrow it to one statistic.' : ''}</p>}
+              : <p className="text-[13px] text-muted-foreground">{series.data && series.data.total > 12 ? 'Answer a few more questions above to narrow it to one table.' : ''}</p>}
           </Boundary>
         </div>
       </main>
