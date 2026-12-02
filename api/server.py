@@ -61,6 +61,55 @@ def log(*a):
     print(time.strftime('%H:%M:%S'), *a, file=sys.stderr, flush=True)
 
 
+# ---- groups: pick a level up ("Race" instead of each race) -----------------------------------------------
+# A group is a filter value "group:<name>" that stands for its members (OR). Groups never add numbers up:
+# a person can be in several race groups and NASS withholds some numbers, so members are shown side by side.
+RACES = ['American Indian or Alaska Native', 'Asian', 'Black or African American',
+         'Native Hawaiian or Other Pacific Islander', 'White', 'More than one race']
+WHO_GROUPS = [
+    ('Sex', ['Female', 'Male']),
+    ('Race', RACES + [r + ' (alone or combined)' for r in RACES[:5]]),
+    ('Age', ['Under 35', '35 to 64', '65 and over']),
+]
+REGIONS = [  # US Census Bureau regions
+    ('Northeast', 'CT ME MA NH RI VT NJ NY PA'.split()),
+    ('Midwest', 'IL IN MI OH WI IA KS MN MO NE ND SD'.split()),
+    ('South', 'DE FL GA MD NC SC VA DC WV AL KY MS TN AR LA OK TX'.split()),
+    ('West', 'AZ CO ID MT NV NM UT WY AK CA HI OR WA'.split()),
+]
+MEASURE_KINDS = [  # NASS statistic category (the part of a measure before "|") -> kind
+    ('Area', lambda st: st.startswith('AREA')),
+    ('Production and yield', lambda st: st in ('PRODUCTION', 'YIELD', 'CAPACITY', 'TAPS', 'TREATED')),
+    ('Sales and income', lambda st: st.startswith('SALES') or st in ('RECEIPTS', 'NET INCOME', 'GAIN', 'LOSS', 'ASSET VALUE')),
+    ('Expenses', lambda st: st == 'EXPENSE'),
+    ('Inventory', lambda st: st in ('INVENTORY', 'DEVICES')),
+    ('Farms and people', lambda st: st in ('OPERATIONS', 'PRODUCERS', 'OPERATORS', 'WORKERS', 'PERSONS IN HOUSEHOLD')
+        or st.endswith(', AVG')),
+]
+GROUP_PREFIX = 'group:'
+GROUPED = ('who', 'state', 'measure')
+GROUP_WORD = {'who': 'producer group', 'state': 'state', 'measure': 'measure'}
+
+
+def group_name(v):
+    return v[len(GROUP_PREFIX):] if isinstance(v, str) and v.startswith(GROUP_PREFIX) else None
+
+
+# ---- sibling statistics: the same statistic for different producer groups --------------------------------
+def family_key(short_desc):
+    """'PRODUCERS, ASIAN - NUMBER OF PRODUCERS' -> 'PRODUCERS, * - NUMBER OF PRODUCERS' (None: no group in the name)."""
+    from build import MAIN
+    head, sep, tail = (short_desc or '').partition(' - ')
+    best = None
+    for rx, _w in MAIN:
+        m = rx.search(head)
+        if m and (best is None or m.start() < best.start()):
+            best = m
+    if best is None:
+        return None
+    return head[:best.start()] + '*' + head[best.end():] + sep + tail
+
+
 # ---- text helpers --------------------------------------------------------------------------------------
 def stem(w):
     """Plural-insensitive stem used on both sides of every text match: cherries/cherry -> cherr, almonds -> almond."""
@@ -168,7 +217,33 @@ class Data:
         self.count['county'] = dict(q('SELECT c.county_fips, count(DISTINCT u.series_id) FROM cty c JOIN units u USING (uid) GROUP BY 1'))
         self.count['year'] = {str(y): n for y, n in q('SELECT g.year, count(DISTINCT u.series_id) FROM geo g JOIN units u USING (uid) GROUP BY 1')}
         self.topic_of = dict(q('SELECT commodity, any_value(grp) FROM units GROUP BY 1'))
+        self.who_of = dict(q('SELECT series_id, any_value(who) FROM units GROUP BY 1'))
         self.mtimes = Data.stamp()
+        # groups, keeping only members that exist; a group needs at least two members to be worth offering
+        measures = list(self.count['measure'])
+        kinds = [(k, [m for m in measures if test(m.split('|')[0])]) for k, test in MEASURE_KINDS]
+        raw = {'who': WHO_GROUPS, 'state': REGIONS, 'measure': kinds}
+        have = {'who': set(self.count['who']), 'state': set(self.states), 'measure': set(measures)}
+        self.groups = {d: {g: [m for m in ms if m in have[d]] for g, ms in gs} for d, gs in raw.items()}
+        self.groups = {d: {g: ms for g, ms in gs.items() if len(ms) >= 2} for d, gs in self.groups.items()}
+        self.group_of = {d: {m: g for g, ms in gs.items() for m in ms} for d, gs in self.groups.items()}
+        # families: series whose names differ only in the producer group (one per race, sex, age...)
+        fams = {}
+        for sid, sd, dom, *_ in self.series.values():
+            k = family_key(sd)
+            if k:
+                fams.setdefault((k, dom), []).append(sid)
+        self.fam_of, self.fam = {}, {}
+        for (k, dom), sids in fams.items():
+            if len(sids) > 1:
+                fid = 'f' + hashlib.md5(f'{k}|{dom}'.encode()).hexdigest()[:11]
+                self.fam[fid] = {'key': k, 'domain': dom, 'series': sids}
+                for sid in sids:
+                    self.fam_of[sid] = fid
+        con.execute('CREATE TABLE famap (series_id VARCHAR, fam VARCHAR)')
+        con.executemany('INSERT INTO famap VALUES (?, ?)', list(self.fam_of.items()))
+        con.execute('ALTER TABLE units ADD COLUMN fam VARCHAR')
+        con.execute('UPDATE units SET fam = COALESCE((SELECT f.fam FROM famap f WHERE f.series_id = units.series_id), series_id)')
         self.index = Suggester(self)
         log(f'data loaded in {time.time() - t0:.1f}s:', {t: q(f'SELECT count(*) FROM {t}')[0][0] for t in ('units', 'geo', 'cty')},
             'census rows', self.rows)
@@ -232,9 +307,9 @@ def parse(endpoint, qs):
     for v in f['level']:
         if v not in LEVELS:
             raise ApiError('bad_param', f'"{v}" is not a geography level.', 'Use national, state or county.', 'level')
-    f['state'] = [v.upper() for v in f.get('state', [])]
+    f['state'] = [v if v.startswith(GROUP_PREFIX) else v.upper() for v in f.get('state', [])]
     for v in f['state']:
-        if not re.fullmatch(r'[A-Z]{2}', v):
+        if not v.startswith(GROUP_PREFIX) and not re.fullmatch(r'[A-Z]{2}', v):
             raise ApiError('bad_param', f'"{v}" is not a state code.', 'Use the two-letter postal code, for example CA.', 'state')
     for v in f.get('county', []):
         if not re.fullmatch(r'\d{5}', v):
@@ -249,6 +324,21 @@ def parse(endpoint, qs):
     if len(q) > MAX_Q:
         raise ApiError('bad_param', f'The search text is {len(q)} characters long; the limit is {MAX_Q}.', 'Use fewer words.', 'q')
     f['q'] = q
+    # group values stand for their members; unknown groups are kept as they are (they match nothing)
+    D = data()
+    f['_groups'] = {}
+    for d in GROUPED:
+        vs = f.get(d) or []
+        if any(group_name(v) for v in vs):
+            out = []
+            for v in vs:
+                g = group_name(v)
+                if g and g in D.groups[d]:
+                    f['_groups'].setdefault(d, []).append(g)
+                    out += D.groups[d][g]
+                else:
+                    out.append(v)
+            f[d] = list(dict.fromkeys(out))
     for k, ok in (('rows', ('place', 'year', 'category')), ('cols', ('none', 'year', 'category'))):
         if k in allowed:
             v = (f.get(k) or [None])[-1]
@@ -325,6 +415,8 @@ POOL = ThreadPoolExecutor(max_workers=12)
 
 
 def label_of(dim, v, D):
+    if group_name(v):
+        return group_name(v)
     if dim == 'topic':
         return LBL.of('topic', v)
     if dim == 'commodity':
@@ -382,11 +474,23 @@ def facets(f):
                           f"WHERE {' AND '.join(parts)} GROUP BY 1", ps)
     w, ps = W.all_units()
     jobs['_total'] = (f'SELECT count(DISTINCT u.series_id) FROM units u WHERE {w}', ps)
+    # a group's count is the statistics matching ANY member (not a sum of member counts)
+    for d in GROUPED:
+        gs = D.groups.get(d) or {}
+        if not gs or d not in jobs:
+            continue
+        sql, ps = jobs[d]
+        col = f'u.{STATIC[d]}' if d in STATIC else f'g.{d}'
+        whens = ' '.join(f"WHEN {col} IN ({','.join('?' * len(ms))}) THEN ?" for ms in gs.values())
+        gps = [x for g, ms in gs.items() for x in (*ms, g)]
+        head, _, rest = sql.partition(' FROM ')
+        rest = rest.rsplit(' GROUP BY 1', 1)[0]
+        jobs[d + '#g'] = (f"SELECT CASE {whens} END AS grp_, count(DISTINCT u.series_id) FROM {rest} GROUP BY 1", gps + ps)
     futs = {d: POOL.submit(run, D.con, sql, ps) for d, (sql, ps) in jobs.items()}
     res = {d: fu.result() for d, fu in futs.items()}
     out = {}
     for d, rows in res.items():
-        if d == '_total':
+        if d == '_total' or d.endswith('#g'):
             continue
         items = [{'value': str(v), 'label': label_of(d, str(v) if d != 'year' else v, D), 'count': n} for v, n in rows if n]
         if d == 'year':
@@ -397,6 +501,25 @@ def facets(f):
             items.sort(key=lambda x: LEVELS.index(x['value']))
         else:
             items.sort(key=lambda x: (-x['count'], x['label']))
+        out[d] = items
+    # groups go where their first member is; members carry the group they belong to
+    for d in GROUPED:
+        if d not in out or d + '#g' not in res:
+            continue
+        gcount = {g: n for g, n in res[d + '#g'] if g}
+        present = {i['value'] for i in out[d]}
+        items, placed = [], set()
+        for it in out[d]:
+            g = D.group_of[d].get(it['value'])
+            if g and g in gcount:
+                members = [m for m in D.groups[d][g] if m in present]
+                if len(members) >= 2:
+                    if g not in placed:
+                        placed.add(g)
+                        items.append({'value': GROUP_PREFIX + g, 'label': g, 'count': gcount[g], 'kind': 'group',
+                                      'members': members, 'help': f'All {len(members)} together, side by side. Never added up.'})
+                    it = {**it, 'group': GROUP_PREFIX + g}
+            items.append(it)
         out[d] = items
     return {'series': res['_total'][0][0], 'facets': out}
 
@@ -415,6 +538,23 @@ def series_label(sid, D, who=None):
     return text
 
 
+def family_label(fid, whos, D):
+    """'PRODUCERS, * - NUMBER OF PRODUCERS' with Asian, White... -> 'Producers - number of producers, by race'."""
+    fm = D.fam[fid]
+    s0 = D.series[fm['series'][0]]
+    commodity = s0[4]
+    text = fm['key'].replace(', *', '').replace('*, ', '').replace('*', '')
+    lab = LBL.entry('commodity', commodity).get('label')
+    if lab and text.startswith(commodity):
+        text = lab + text[len(commodity):].lower()
+    groups = {D.group_of['who'].get(w) for w in (whos or [])}
+    by = next(iter(groups)).lower() if len(groups) == 1 and None not in groups else 'producer group'
+    text += f', by {by}'
+    if fm['domain'] != 'TOTAL':
+        text += ' and ' + label_of('breakdown', fm['domain'], D)
+    return text
+
+
 def series_list(f):
     D = data()
     W = Where(f)
@@ -428,13 +568,15 @@ def series_list(f):
     # Page first, then years and levels for that page only: doing them for every match took over 10 s.
     sql = f"""
       WITH m AS (SELECT u.* FROM units u WHERE {w}),
-      s AS (SELECT series_id, sum(ncat) AS ncat, sum(nvalues) AS nvalues, max({score}) AS score,
-              bool_or(breakdown = 'TOTAL') AS is_total, bool_or(who = 'All producers') AS all_prod, list(uid) AS uids
-            FROM m u GROUP BY series_id),
+      s AS (SELECT CASE WHEN count(DISTINCT series_id) = 1 THEN any_value(series_id) ELSE any_value(fam) END AS series_id,
+              sum(ncat) AS ncat, sum(nvalues) AS nvalues, max({score}) AS score,
+              bool_or(breakdown = 'TOTAL') AS is_total, bool_or(who = 'All producers') AS all_prod, list(uid) AS uids,
+              list(DISTINCT who) AS whos
+            FROM m u GROUP BY fam),
       page AS (SELECT s.*, count(*) OVER () AS total,
                  row_number() OVER (ORDER BY s.score DESC, s.is_total DESC, s.all_prod DESC, s.nvalues DESC, s.series_id) AS ord
                FROM s ORDER BY ord LIMIT ? OFFSET ?)
-      SELECT p.series_id, any_value(p.ncat), any_value(p.total),
+      SELECT p.series_id, any_value(p.ncat), any_value(p.total), any_value(p.whos),
         list(DISTINCT g.year ORDER BY g.year DESC) FILTER (WHERE g.year IS NOT NULL),
         list(DISTINCT g.level) FILTER (WHERE g.level IS NOT NULL)
       FROM page p, unnest(p.uids) AS x(uid)
@@ -444,7 +586,15 @@ def series_list(f):
     rows = run(D.con, sql, params)
     total = rows[0][2] if rows else run(D.con, f'SELECT count(DISTINCT u.series_id) FROM units u WHERE {w}', ps)[0][0]
     items = []
-    for sid, ncat, _, years, levels in rows:
+    for sid, ncat, _, whos, years, levels in rows:
+        if sid in D.fam:
+            fm = D.fam[sid]
+            s0 = D.series[fm['series'][0]]
+            items.append({'id': sid, 'label': family_label(sid, whos, D), 'nass': {'short_desc': fm['key'], 'domain': fm['domain']},
+                          'unit': LBL.entry('measure', s0[5]).get('unit') or s0[3], 'years': years or [],
+                          'levels': sorted(levels or [], key=LEVELS.index), 'categories': int(ncat),
+                          'members': [label_of('who', w, D) for w in sorted(whos, key=who_rank)]})
+            continue
         s = D.series[sid]
         items.append({'id': sid, 'label': series_label(sid, D), 'nass': {'short_desc': s[1], 'domain': s[2]},
                       'unit': LBL.entry('measure', s[5]).get('unit') or s[3], 'years': years or [],
@@ -461,10 +611,18 @@ def table_rows(f):
         raise ApiError('bad_param', 'Pick exactly one statistic for a table.' if sids else 'No statistic picked.',
                        'Pass one series id from /api/series.', 'series')
     sid = sids[0]
-    if sid not in D.series:
+    fam = D.fam.get(sid)
+    if fam:
+        members = [m for m in fam['series'] if not f.get('who') or D.who_of.get(m) in f['who']]
+        if not members:
+            raise ApiError('not_found', 'None of the picked producer groups has this statistic.', 'Pick another group.', 'who')
+    if not fam and sid not in D.series:
         raise ApiError('unknown_series', f'There is no statistic with id "{sid}".',
                        'The data may have been rebuilt; search for the statistic again.', 'series')
-    parts, ps = ['series_id = ?'], [sid]
+    if fam:
+        parts, ps = [f"series_id IN ({','.join('?' * len(members))})"], list(members)
+    else:
+        parts, ps = ['series_id = ?'], [sid]
     for d, col in (('level', 'lower(level)'), ('state', 'state'), ('county', 'county_fips'), ('who', 'who'), ('category', 'domaincat')):
         vs = f.get(d)
         if vs:
@@ -482,7 +640,15 @@ def table_rows(f):
                        'Pick a state, fewer years, or fewer categories.')
     keys = ('level', 'state', 'state_name', 'state_fips', 'county', 'county_fips', 'year', 'domaincat', 'who', 'value', 'code', 'cv',
             'sector', 'commodity', 'short_desc', 'domain')
-    return [dict(zip(keys, r)) for r in rows], D.series[sid], D
+    recs = [dict(zip(keys, r)) for r in rows]
+    if fam:
+        # one category per producer group (and per breakdown category when there is one)
+        s0 = D.series[fam['series'][0]]
+        for r in recs:
+            r['_catlabel'] = label_of('who', r['who'], D) + ('' if r['domaincat'] == 'NOT SPECIFIED' else ', ' + cat_label(r['domaincat'], fam['domain']))
+            r['domaincat'] = r['who'] + ('' if r['domaincat'] == 'NOT SPECIFIED' else ' | ' + r['domaincat'])
+        return recs, (sid, fam['key'], fam['domain'], s0[3], s0[4], s0[5], s0[6], s0[7]), D
+    return recs, D.series[sid], D
 
 
 def place_of(r):
@@ -509,6 +675,9 @@ def cat_label(dc, domain):
 def table(f):
     recs, s, D = table_rows(f)
     sid, short_desc, domain, unit = s[0], s[1], s[2], s[3]
+    is_fam = sid in D.fam
+    famlab = {r['domaincat']: r['_catlabel'] for r in recs if '_catlabel' in r}
+    cat_label_ = (lambda c, dom: famlab.get(c) or c) if is_fam else cat_label
     rows_by = f.get('rows') or 'place'
     cols_by = f.get('cols') or 'none'
     if rows_by == cols_by:
@@ -528,7 +697,7 @@ def table(f):
         cols = [{'key': 'value', 'label': LBL.entry('measure', s[5]).get('label') or unit}]
     else:
         col_keys = axes[cols_by]
-        cols = [{'key': str(c), 'label': (str(c) if cols_by == 'year' else cat_label(c, domain))} for c in col_keys]
+        cols = [{'key': str(c), 'label': (str(c) if cols_by == 'year' else cat_label_(c, domain))} for c in col_keys]
     row_keys = [(a,) for a in axes[rows_by]]
     for d in extra:
         row_keys = [rk + (b,) for rk in row_keys for b in axes[d]]
@@ -544,7 +713,7 @@ def table(f):
             return dict(places[v][1])
         if d == 'year':
             return {'key': str(v), 'label': str(v), 'kind': 'year'}
-        return {'key': v, 'label': cat_label(v, domain), 'kind': 'category', 'who': cats[v]}
+        return {'key': v, 'label': cat_label_(v, domain), 'kind': 'category', 'who': cats[v]}
 
     cell_at = {}
     for r in recs:
@@ -576,13 +745,16 @@ def table(f):
         notes.append('Rows also split by ' + ' and '.join(extra) + ' because more than one was picked.')
     if not recs:
         notes.append('NASS published no numbers for this statistic with these picks.')
+    if sid in data().fam:
+        notes.append('Each producer group is its own NASS statistic, shown side by side. They are not added up: '
+                     'a producer can be in more than one group, and some numbers are withheld.')
 
-    total, total_label = total_row(f, recs, rows_by, cols_by, col_keys, extra, s, D)
+    total, total_label = (None, None) if is_fam else total_row(f, recs, rows_by, cols_by, col_keys, extra, s, D)
     years_s = sorted(years)
     where = summarize_places(f, places)
-    title = series_label(sid, D) + (f', {where}' if where else '') + (f", {', '.join(map(str, years_s))}" if years_s else '')
+    title = (family_label(sid, list(cats.values()), D) if is_fam else series_label(sid, D)) + (f', {where}' if where else '') + (f", {', '.join(map(str, years_s))}" if years_s else '')
     out = {'id': sid, 'title': title, 'nass': {'short_desc': short_desc, 'domain': domain}, 'unit': unit,
-           'rows': out_rows, 'cols': cols, 'cells': cells, 'quickstats_url': quickstats_url(f, s, D), 'notes': notes}
+           'rows': out_rows, 'cols': cols, 'cells': cells, 'quickstats_url': None if is_fam else quickstats_url(f, s, D), 'notes': notes}
     if total:
         out['total'], out['total_label'] = total, total_label
     return out
@@ -762,6 +934,11 @@ class Suggester:
             if complete:
                 self.names.append((k, cand))
 
+        for d, phrases in (('who', {'Race': 'race races racial', 'Sex': 'sex gender', 'Age': 'age ages'}),
+                           ('state', {'Northeast': 'northeast', 'Midwest': 'midwest', 'South': 'south', 'West': 'west'})):
+            for g, ws in phrases.items():
+                for w in ws.split():
+                    add(w, (d, GROUP_PREFIX + g), complete=False)
         for who, ws in WHO_WORDS.items():
             for w in ws.split():
                 add(w, ('who', who), complete=False)
@@ -812,6 +989,10 @@ class Suggester:
             detail = 'Topic'
         else:
             detail = 'Census year'
+        if group_name(v):
+            members = D.groups.get(dim, {}).get(group_name(v), [])
+            return {'dim': dim, 'value': v, 'label': group_name(v), 'detail': f'All {len(members)} {GROUP_WORD[dim]}s, side by side',
+                    'count': max((D.count.get(dim, {}).get(m, 0) for m in members), default=0)}
         return {'dim': dim, 'value': v, 'label': label_of(dim, v, D), 'detail': detail, 'count': D.count.get(dim, {}).get(v, 0)}
 
     def suggest(self, q, limit=12):
