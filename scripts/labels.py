@@ -382,7 +382,7 @@ TYPOLOGY = [
     ('FAMILY FARMS, GCFI (LESS THAN 350,000 $), PRIMARY OCCUPATION, EXCL FARMING',
      'Family farms, gross cash farm income less than $350,000, primary occupation other than farming'),
     ('FAMILY FARMS, GCFI (LESS THAN 350,000 $), RETIREMENT',
-     'Family farms, gross cash farm income less than $350,000, producer retired'),
+     'Family farms, gross cash farm income less than $350,000, retirement'),
     ('FAMILY FARMS, GCFI (350,000 TO 999,999 $)', 'Family farms, gross cash farm income $350,000 to $999,999'),
     ('FAMILY FARMS, GCFI (1,000,000 TO 4,999,999 $)', 'Family farms, gross cash farm income $1,000,000 to $4,999,999'),
     ('FAMILY FARMS, GCFI (5,000,000 OR MORE $)', 'Family farms, gross cash farm income $5,000,000 or more'),
