@@ -5,11 +5,18 @@ export const DIMS = ['topic', 'commodity', 'measure', 'who', 'breakdown', 'serie
 export type Dim = (typeof DIMS)[number];
 export type Filters = Partial<Record<Dim, string[]>>;
 
-export interface FacetValue { value: string; label: string; count: number }
+export interface FacetValue {
+  value: string; label: string; count: number;
+  kind?: 'group'; members?: string[]; help?: string; // a group ("group:Race") and the values it stands for
+  group?: string;                                   // the group this value belongs to
+  topic?: string; state?: string;                   // a crop's topic, a county's state
+}
+export const isGroup = (v: string) => v.startsWith('group:');
 export interface Facets { series: number; facets: Partial<Record<Dim, FacetValue[]>> }
 export interface Series {
   id: string; label: string; nass: { short_desc: string; domain: string };
   unit: string; years: number[]; levels: string[]; categories: number;
+  members?: string[]; // sibling statistics shown side by side (one per producer group)
 }
 export interface SeriesList { total: number; items: Series[] }
 export interface Suggestion { dim: Dim; value: string; label: string; detail?: string; count?: number }
@@ -18,7 +25,7 @@ export interface TableRow { key: string; label: string; kind?: string; fips?: st
 export interface TableData {
   title: string; nass: { short_desc: string; domain: string }; unit: string;
   rows: TableRow[]; cols: { key: string; label: string }[]; cells: Cell[][];
-  total?: Cell[]; quickstats_url?: string; notes?: string[];
+  total?: Cell[]; total_label?: string; quickstats_url?: string | null; notes?: string[];
 }
 export type RowsBy = 'place' | 'year' | 'category';
 export type ColsBy = 'none' | 'year' | 'category';

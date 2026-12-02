@@ -16,8 +16,9 @@ const CODE: Record<string, { label: string; help: string }> = {
 
 function CellView({ c, cv }: { c?: Cell; cv: boolean }) {
   if (!c) return <span className="text-muted-foreground">·</span>;
+  if (c.value === null && !c.code) return <span title="NASS published no number for this combination" className="text-muted-foreground">–</span>;
   if (c.value === null) {
-    const k = CODE[c.code ?? ''] ?? { label: c.code ?? 'None', help: '' };
+    const k = CODE[c.code ?? ''] ?? { label: c.code ?? '', help: '' };
     return <span title={k.help} className="inline-block text-[11px] px-1.5 py-px rounded border border-border text-muted-foreground whitespace-nowrap">{k.label}</span>;
   }
   return (
@@ -99,7 +100,7 @@ export function DataView({ data, loading, error, onRetry, rows, cols, cv, setVie
           <tbody>
             {data.total && (
               <tr className="border-b border-border bg-muted/40 font-medium">
-                <td className="px-3 py-2">Total</td>
+                <td className="px-3 py-2">{data.total_label ?? 'Total'}</td>
                 {data.total.map((c, i) => <td key={i} className="px-3 py-2 text-right"><CellView c={c} cv={cv} /></td>)}
               </tr>
             )}

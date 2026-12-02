@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, type Suggestion } from '@/lib/api';
 import { toApiError } from '@/lib/errors';
 import { cn } from '@/lib/utils';
-import { TITLES } from './Cascade';
+import { TITLES } from './Questions';
 import { PlaceAvatar } from './PlaceAvatar';
 
 // One box that jumps into the cascade: "female almonds fresno" offers Female, Almonds, Fresno County as picks.

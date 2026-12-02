@@ -42,7 +42,7 @@ export function toggle(f: Filters, d: Dim, v: string): Filters {
 }
 export const only = (f: Filters, d: Dim, v: string): Filters => clean({ ...f, [d]: (f[d] ?? []).length === 1 && f[d]![0] === v ? [] : [v] });
 export const clear = (f: Filters, d: Dim): Filters => clean({ ...f, [d]: [] });
-function clean(f: Filters): Filters {
+export function clean(f: Filters): Filters {
   const out: Filters = {};
   for (const d of DIMS) if (f[d]?.length) out[d] = f[d];
   // A county only makes sense inside a chosen state.

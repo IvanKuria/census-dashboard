@@ -362,13 +362,19 @@ class Where:
         self.f = f
 
     def units(self, skip=None):
+        skips = skip if isinstance(skip, (set, frozenset)) else {skip}
         parts, ps = [], []
         for d, col in STATIC.items():
             vs = self.f.get(d)
-            if d != skip and vs:
+            if d not in skips and vs:
+                if d == 'series':  # a statistic, or a set of sibling statistics (one per producer group)
+                    qs = ','.join('?' * len(vs))
+                    parts.append(f"(u.series_id IN ({qs}) OR u.fam IN ({qs}))")
+                    ps += vs + vs
+                    continue
                 parts.append(f"u.{col} IN ({','.join('?' * len(vs))})")
                 ps += vs
-        if skip != 'q':
+        if 'q' not in skips:
             for t in q_terms(self.f.get('q')):
                 parts.append('u.search LIKE ?')
                 ps.append(f'%{t}%')
@@ -397,14 +403,15 @@ class Where:
         return parts, ps
 
     def all_units(self, skip=None):
-        """WHERE clause (over u) for units matching every filter except `skip`."""
-        parts, ps = self.units(skip)
-        gp, gps = self.geo(skip)
+        """WHERE clause (over u) for units matching every filter except `skip` (a dim or a set of dims)."""
+        skips = skip if isinstance(skip, (set, frozenset)) else {skip}
+        parts, ps = self.units(skips)
+        gp, gps = self.geo(next(iter(skips & set(GEO)), None))
         if gp:
             parts.append(f"u.uid IN (SELECT g.uid FROM geo g WHERE {' AND '.join(gp)})")
             ps += gps
-        cp, cps = self.county(skip_year=(skip == 'year'))
-        if cp and skip != 'county':
+        cp, cps = self.county(skip_year=('year' in skips))
+        if cp and 'county' not in skips:
             parts.append(f"u.uid IN (SELECT c.uid FROM cty c WHERE {' AND '.join(cp)})")
             ps += cps
         return (' AND '.join(parts) or 'true'), ps
@@ -444,18 +451,21 @@ def who_rank(v):
     return WHO_ORDER.index(v) if v in WHO_ORDER else len(WHO_ORDER)
 
 
+SKIP_ALSO = {'topic': {'commodity'}, 'commodity': {'topic'}}
+
+
 def facets(f):
     D = data()
     W = Where(f)
     jobs = {}
     for d in FACET_DIMS:
         if d in STATIC:
-            w, ps = W.all_units(skip=d)
+            w, ps = W.all_units(skip={d} | SKIP_ALSO.get(d, set()))
             jobs[d] = (f'SELECT u.{STATIC[d]}, count(DISTINCT u.series_id) FROM units u WHERE {w} GROUP BY 1', ps)
         else:
             up, ups = W.units()
             gp, gps = W.geo(skip=d)
-            cp, cps = W.county(skip_year=(d == 'year'))
+            cp, cps = W.county(skip_year=(d == 'year')) if d != 'state' else ([], [])
             parts = up + gp + ([f"u.uid IN (SELECT c.uid FROM cty c WHERE {' AND '.join(cp)})"] if cp else [])
             if d == 'state':
                 parts.append("g.state <> ''")
@@ -493,6 +503,12 @@ def facets(f):
         if d == '_total' or d.endswith('#g'):
             continue
         items = [{'value': str(v), 'label': label_of(d, str(v) if d != 'year' else v, D), 'count': n} for v, n in rows if n]
+        if d == 'commodity':
+            for it in items:
+                it['topic'] = D.topic_of.get(it['value'])
+        elif d == 'county':
+            for it in items:
+                it['state'] = D.counties.get(it['value'], (None,))[0]
         if d == 'year':
             items.sort(key=lambda x: -int(x['value']))
         elif d == 'who':
