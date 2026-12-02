@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Census of Agriculture, mockup</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  body { font-family: Geist, ui-sans-serif, system-ui, sans-serif; }
+  .tnum { font-variant-numeric: tabular-nums; font-family: 'Geist Mono', ui-monospace, monospace; letter-spacing: -0.02em; }
+  .chev { width: 7px; height: 7px; border-right: 1.5px solid #71717a; border-bottom: 1.5px solid #71717a; transform: rotate(45deg) translateY(-2px); flex: none; }
+  .pop { animation: pop .12s ease-out both; }
+  @keyframes pop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+  .bar { transition: width .5s ease; }
+</style>
+</head>
+<body class="bg-white text-zinc-950 antialiased">
+
+<header class="border-b border-zinc-200">
+  <div class="max-w-[1200px] mx-auto px-6 h-14 flex items-center gap-4">
+    <div class="font-semibold tracking-tight">Census of Agriculture</div>
+    <div id="f-year"></div>
+    <div class="ml-auto relative">
+      <button id="savedBtn" class="h-8 pl-3 pr-2 rounded-md border border-zinc-200 text-[13px] text-zinc-500 flex items-center gap-6 w-[260px] hover:bg-zinc-50">Saved searches <kbd class="ml-auto text-[11px] border border-zinc-200 rounded px-1.5 py-0.5 tnum">⌘K</kbd></button>
+      <div id="savedPop" class="hidden pop absolute right-0 top-10 z-20 w-[360px] rounded-md border border-zinc-200 bg-white shadow-lg shadow-zinc-950/5 p-1 text-[14px]"></div>
+    </div>
+  </div>
+</header>
+
+<main class="max-w-[1200px] mx-auto px-6 py-6">
+  <section id="filters" class="flex flex-wrap items-end gap-3"></section>
+  <section id="head" class="mt-10 flex flex-wrap items-end gap-x-8 gap-y-3 border-b border-zinc-200 pb-5"></section>
+  <section class="mt-6 grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-8">
+    <div>
+      <div id="tabs" class="flex items-center gap-1 p-1 rounded-md bg-zinc-100 w-fit text-[13px]"></div>
+      <div id="view" class="mt-4"></div>
+    </div>
+    <aside id="side" class="lg:border-l lg:border-zinc-200 lg:pl-8"></aside>
+  </section>
+  <p class="mt-12 text-[12px] text-amber-700">Mockup: sample numbers, not real data.</p>
+</main>
+
+<div id="toast" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 rounded-md bg-zinc-900 text-white text-[13px] px-4 py-2"></div>
+
+<script>
+// ---------- Options (what the real data will decide) ----------
+const OPTS = {
+  year: { label: 'Census', items: ['2022', '2017', '2012', '2007'].map(v => ({ v, t: v + ' census' })) },
+  measure: { label: 'Measure', items: [
+    { v: 'farms', t: 'Number of farms', unit: '' }, { v: 'producers', t: 'Number of producers', unit: '' },
+    { v: 'acres', t: 'Acres operated', unit: ' ac' }, { v: 'sales', t: 'Sales', unit: '$' }] },
+  producers: { label: 'Producers', items: [
+    { v: 'all', t: 'All producers' }, { v: 'female', t: 'Female' }, { v: 'male', t: 'Male' }, { v: 'young', t: 'Under 35' },
+    { v: 'new', t: 'New and beginning' }, { v: 'veteran', t: 'Veterans' }, { v: 'hispanic', t: 'Hispanic' }] },
+  crop: { label: 'Crop', items: [
+    { v: 'all', t: 'All crops' }, { v: 'field', t: 'Field crops' }, { v: 'fruit', t: 'Fruit and tree nuts' }, { v: 'veg', t: 'Vegetables' },
+    { v: 'nursery', t: 'Nursery and greenhouse' }, { v: 'almonds', t: 'Almonds', specific: true }, { v: 'strawberries', t: 'Strawberries', specific: true },
+    { v: 'grapes', t: 'Wine grapes', specific: true }, { v: 'tomatoes', t: 'Tomatoes', specific: true }] },
+  place: { label: 'Place', items: [{ v: 'US', t: 'United States' }, { v: 'CA', t: 'California' }, { v: 'IA', t: 'Iowa' }, { v: 'TX', t: 'Texas' }, { v: 'WA', t: 'Washington' }] },
+  by: { label: 'Show by', items: [{ v: 'area', t: 'County' }, { v: 'year', t: 'Census year' }] },
+  split: { label: 'Split by', items: [{ v: 'none', t: 'Nothing' }, { v: 'age', t: 'Age' }, { v: 'sex', t: 'Sex' }, { v: 'size', t: 'Farm size' }, { v: 'sales', t: 'Sales class' }] },
+};
+const SPLITS = { none: [], age: ['Under 35', '35 to 64', '65 and over'], sex: ['Female', 'Male'], size: ['1 to 49 ac', '50 to 499 ac', '500 ac and up'], sales: ['Under $10k', '$10k to $250k', '$250k and up'] };
+const AREAS = {
+  US: ['California', 'Iowa', 'Texas', 'Washington', 'Nebraska', 'Illinois', 'Minnesota', 'Kansas', 'Wisconsin', 'Florida', 'Ohio', 'Missouri'],
+  CA: ['Fresno', 'San Diego', 'Tulare', 'Sonoma', 'Kern', 'Riverside', 'Stanislaus', 'San Joaquin', 'Monterey', 'Merced', 'Santa Cruz', 'Yolo'],
+  IA: ['Sioux', 'Plymouth', 'Kossuth', 'Washington', 'Clayton', 'Benton', 'Story', 'Polk'],
+  TX: ['Hidalgo', 'Lubbock', 'Erath', 'Hopkins', 'Hale', 'Parker', 'Wharton', 'Kaufman'],
+  WA: ['Yakima', 'Grant', 'Whatcom', 'Benton', 'Franklin', 'Spokane', 'Skagit', 'Walla Walla'],
+};
+
+// Rules the real combination map will provide; here a few examples so greying out can be tried.
+function why(key, v, s) {
+  if (key === 'crop' && s.producers !== 'all' && OPTS.crop.items.find(i => i.v === v).specific) return 'Not published with a producer filter';
+  if (key === 'producers' && v !== 'all' && OPTS.crop.items.find(i => i.v === s.crop).specific) return 'Not published for a single crop';
+  if (key === 'split' && v === 'sex' && (s.producers === 'female' || s.producers === 'male')) return 'Already one sex';
+  if (key === 'split' && v === 'age' && s.producers === 'young') return 'Already one age group';
+  if (key === 'year' && s.producers === 'new' && v === '2007') return 'Not asked in 2007';
+  return null;
+}
+
+// ---------- State (also kept in the URL) ----------
+const DEFAULT = { year: '2022', measure: 'farms', producers: 'female', crop: 'all', place: 'CA', by: 'area', split: 'age', view: 'table', area: null, compare: false, sort: 'total' };
+let s = { ...DEFAULT, ...readHash() };
+function readHash() { try { return JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch { return {}; } }
+function set(patch) { s = { ...s, ...patch }; history.replaceState(null, '', '#' + encodeURIComponent(JSON.stringify(s))); render(); }
+
+// ---------- Sample numbers (deterministic) ----------
+function h(str) { let x = 2166136261; for (const c of str) { x ^= c.charCodeAt(0); x = Math.imul(x, 16777619); } return (x >>> 0) / 4294967295; }
+const MBASE = { farms: 3000, producers: 5200, acres: 410000, sales: 380e6 };
+const PBASE = { all: 1, female: .36, male: .64, young: .09, new: .27, veteran: .1, hispanic: .08 };
+const CBASE = { all: 1, field: .3, fruit: .35, veg: .2, nursery: .08, almonds: .12, strawberries: .03, grapes: .1, tomatoes: .04 };
+const YBASE = { 2022: 1, 2017: .94, 2012: .97, 2007: 1.02 };
+function value(st, area, year, part, producers = st.producers) {
+  if (part && h([area, year, part, st.measure, producers].join()) < 0.05) return null; // withheld
+  let v = MBASE[st.measure] * PBASE[producers] * CBASE[st.crop] * YBASE[year] * (0.25 + 1.6 * h(area + st.place));
+  if (part) { const parts = SPLITS[st.split]; const w = parts.map((p, i) => 0.6 + h(p + area + i)); v *= w[parts.indexOf(part)] / w.reduce((a, b) => a + b, 0); }
+  return Math.round(v);
+}
+function rows(st) {
+  const parts = SPLITS[st.split];
+  const keys = st.area ? (st.by === 'year' || true ? ['2022', '2017', '2012', '2007'] : [st.area]) : (st.by === 'year' ? ['2022', '2017', '2012', '2007'] : AREAS[st.place]);
+  return keys.map(k => {
+    const area = st.area ?? (st.by === 'year' ? st.place : k), year = (st.area || st.by === 'year') ? k : st.year;
+    const cells = parts.map(p => value(st, area, year, p));
+    const total = value(st, area, year, null);
+    const cmp = st.compare ? value(st, area, year, null, compareWith(st)) : undefined;
+    return { k, cells, total, cmp };
+  });
+}
+function compareWith(st) { return st.producers === 'female' ? 'male' : st.producers === 'all' ? 'female' : 'all'; }
+
+// ---------- Formatting ----------
+const fmt = n => n == null ? null : s.measure === 'sales' ? '$' + (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n.toLocaleString()) : n.toLocaleString();
+const T = (key, v) => OPTS[key].items.find(i => i.v === v)?.t ?? v;
+const placeName = () => T('place', s.place);
+function title(st = s) {
+  const m = { farms: 'Farms', producers: 'Producers', acres: 'Acres operated', sales: 'Sales' }[st.measure];
+  const who = st.producers === 'all' ? '' : { female: ' with female producers', male: ' with male producers', young: ' with producers under 35', new: ' with new and beginning producers', veteran: ' with veteran producers', hispanic: ' with Hispanic producers' }[st.producers];
+  const crop = st.crop === 'all' ? '' : ', ' + T('crop', st.crop).toLowerCase();
+  const where = st.area ? `${st.area}${s.place === 'US' ? '' : ' County'}, ${placeName()}` : placeName();
+  const by = st.area || st.by === 'year' ? ', by census year' : s.place === 'US' ? ', by state' : ', by county';
+  return m + who + crop + ', ' + where + by;
+}
+
+// ---------- Dropdowns ----------
+let open = null, query = '';
+function dropdown(key, opts = {}) {
+  const cur = T(key, s[key]);
+  const isOpen = open === key;
+  const items = OPTS[key].items.filter(i => i.t.toLowerCase().includes(query.toLowerCase()));
+  const ok = items.filter(i => !why(key, i.v, s)), no = items.filter(i => why(key, i.v, s));
+  const changed = s[key] !== DEFAULT[key];
+  return `<div class="flex flex-col gap-1.5 relative">
+    ${opts.noLabel ? '' : `<label class="text-[12px] font-medium text-zinc-500">${OPTS[key].label}</label>`}
+    <button data-open="${key}" class="${opts.small ? 'h-8 text-[13px]' : 'h-9 text-[14px]'} px-3 rounded-md border ${isOpen ? 'border-zinc-900 bg-zinc-50' : 'border-zinc-200 hover:bg-zinc-50'} flex items-center gap-3 ${opts.small ? '' : 'min-w-[140px]'} justify-between">
+      <span class="${changed ? 'font-medium' : ''}">${key === 'by' && s.place === 'US' && s[key] === 'area' ? 'State' : cur}</span><span class="chev"></span></button>
+    ${isOpen ? `<div class="pop absolute ${opts.small ? 'top-10' : 'top-[64px]'} left-0 z-20 w-[290px] rounded-md border border-zinc-200 bg-white shadow-lg shadow-zinc-950/5" data-pop>
+      ${OPTS[key].items.length > 5 ? `<input id="q" value="${query}" placeholder="Search ${OPTS[key].label.toLowerCase()}..." class="w-full border-b border-zinc-200 px-3 h-10 text-[14px] outline-none placeholder:text-zinc-400">` : ''}
+      <div class="p-1 text-[14px] max-h-[320px] overflow-auto">
+        ${ok.map(i => `<button data-pick="${key}" data-v="${i.v}" class="w-full text-left px-2 py-1.5 rounded-sm hover:bg-zinc-100 flex justify-between ${i.v === s[key] ? 'bg-zinc-100' : ''}">${key === 'by' && s.place === 'US' && i.v === 'area' ? 'State' : i.t}${i.v === s[key] ? '<span class="text-zinc-500">✓</span>' : ''}</button>`).join('')}
+        ${!ok.length && !no.length ? '<div class="px-2 py-1.5 text-zinc-400">No match</div>' : ''}
+        ${no.length ? `<div class="h-px bg-zinc-200 my-1"></div>` + no.map(i => `<div class="px-2 py-1.5 text-zinc-400 flex justify-between gap-3 cursor-not-allowed" title="${why(key, i.v, s)}">${i.t}<span class="text-[11px] text-right">${why(key, i.v, s)}</span></div>`).join('') : ''}
+      </div></div>` : ''}
+  </div>`;
+}
+
+// ---------- Render ----------
+function render() {
+  document.getElementById('f-year').innerHTML = dropdown('year', { noLabel: true, small: true });
+  document.getElementById('filters').innerHTML =
+    ['measure', 'producers', 'crop', 'place', 'by', 'split'].map(k => dropdown(k)).join('') +
+    `<div class="ml-auto flex gap-2">
+      <button id="clear" class="h-9 px-3 rounded-md text-[14px] text-zinc-600 hover:bg-zinc-100">Clear</button>
+      <button id="save" class="h-9 px-3 rounded-md bg-zinc-900 text-white text-[14px] hover:bg-zinc-800">Save search</button></div>`;
+
+  const R = rows(s), total = R.reduce((a, r) => a + (r.total ?? 0), 0);
+  const shown = s.area || s.by === 'year' ? R[0].total : total;
+  const prev = s.area || s.by === 'year' ? R[1].total : Math.round(total / (YBASE[s.year] / (YBASE[{ 2022: '2017', 2017: '2012', 2012: '2007' }[s.year]] ?? 1)));
+  const d = s.year === '2007' && !(s.area || s.by === 'year') ? null : (shown - prev) / prev * 100;
+  document.getElementById('head').innerHTML = `
+    <div class="min-w-0">
+      <div class="text-[13px] text-zinc-500">${crumbs()}</div>
+      <h1 class="mt-1 text-[22px] font-semibold tracking-tight">${title()}</h1>
+    </div>
+    <div class="flex items-baseline gap-3">
+      <div class="tnum text-[32px] font-medium tracking-tight">${fmt(shown)}</div>
+      ${d == null ? '' : `<div class="text-[13px] tnum ${d >= 0 ? 'text-emerald-700' : 'text-red-700'}">${d >= 0 ? '+' : ''}${d.toFixed(1)}% since ${s.area || s.by === 'year' ? '2017' : { 2022: '2017', 2017: '2012', 2012: '2007' }[s.year]}</div>`}
+    </div>
+    <div class="ml-auto flex gap-2">
+      <button id="csv" class="h-8 px-3 rounded-md border border-zinc-200 text-[13px] hover:bg-zinc-50">Download CSV</button>
+      <a href="https://quickstats.nass.usda.gov/" target="_blank" class="h-8 px-3 rounded-md border border-zinc-200 text-[13px] hover:bg-zinc-50 flex items-center">Open in Quick Stats</a>
+    </div>`;
+
+  document.getElementById('tabs').innerHTML = ['table', 'chart', 'map'].map(v =>
+    `<button data-view="${v}" class="h-7 px-3 rounded-sm ${s.view === v ? 'bg-white shadow-sm' : 'text-zinc-600 hover:text-zinc-900'}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('');
+
+  const view = document.getElementById('view');
+  view.innerHTML = s.view === 'table' ? table(R) : s.view === 'chart' ? chart(R) : map(R);
+  document.getElementById('side').innerHTML = side(R);
+}
+
+function crumbs() {
+  const c = [`<button data-crumb="US" class="hover:text-zinc-900 hover:underline underline-offset-4">United States</button>`];
+  if (s.place !== 'US') c.push(s.area ? `<button data-crumb="${s.place}" class="hover:text-zinc-900 hover:underline underline-offset-4">${placeName()}</button>` : `<span class="text-zinc-900">${placeName()}</span>`);
+  else if (!s.area) c[0] = `<span class="text-zinc-900">United States</span>`;
+  if (s.area) c.push(`<span class="text-zinc-900">${s.area}</span>`);
+  return c.join('<span class="mx-1.5">/</span>');
+}
+
+function sorted(R) { const r = [...R]; if (s.sort === 'total' && !(s.area || s.by === 'year')) r.sort((a, b) => (b.total ?? 0) - (a.total ?? 0)); if (s.sort === 'name') r.sort((a, b) => a.k.localeCompare(b.k)); return r; }
+const cell = v => v == null ? `<span class="font-sans text-[11px] px-1.5 py-0.5 rounded border border-zinc-200 text-zinc-500" title="Hidden by USDA to protect privacy">withheld</span>` : fmt(v);
+
+function table(R) {
+  const parts = SPLITS[s.split], rowKey = s.area || s.by === 'year' ? 'Year' : s.place === 'US' ? 'State' : 'County';
+  const drill = !(s.area || s.by === 'year');
+  return `<table class="w-full text-[14px]">
+    <thead class="text-zinc-500 text-[12px]"><tr class="border-b border-zinc-200">
+      <th class="text-left font-medium py-2.5"><button data-sort="name" class="hover:text-zinc-900">${rowKey}${s.sort === 'name' ? ' ↓' : ''}</button></th>
+      ${parts.map(p => `<th class="text-right font-medium">${p}</th>`).join('')}
+      <th class="text-right font-medium"><button data-sort="total" class="hover:text-zinc-900">Total${s.sort === 'total' && drill ? ' ↓' : ''}</button></th>
+      ${s.compare ? `<th class="text-right font-medium text-blue-700">${T('producers', compareWith(s))}</th>` : ''}
+    </tr></thead>
+    <tbody class="tnum">${sorted(R).map(r => `<tr ${drill ? `data-area="${r.k}"` : ''} class="border-b border-zinc-100 ${drill ? 'hover:bg-zinc-50 cursor-pointer' : ''}">
+      <td class="py-2.5 font-sans">${r.k}</td>${r.cells.map(c => `<td class="text-right">${cell(c)}</td>`).join('')}
+      <td class="text-right font-medium">${cell(r.total)}</td>${s.compare ? `<td class="text-right text-blue-700">${cell(r.cmp)}</td>` : ''}</tr>`).join('')}
+    </tbody></table>
+    <div class="mt-3 text-[12px] text-zinc-500">${drill ? `Click a ${rowKey.toLowerCase()} to narrow to it. ` : ''}Withheld: hidden by USDA to protect privacy.</div>`;
+}
+
+function chart(R) {
+  const r = sorted(R), max = Math.max(...r.map(x => Math.max(x.total ?? 0, x.cmp ?? 0)));
+  return `<div class="space-y-2.5">${r.map(x => `<div ${!(s.area || s.by === 'year') ? `data-area="${x.k}"` : ''} class="grid grid-cols-[120px_1fr_90px] items-center gap-3 text-[13px] cursor-pointer group">
+    <span class="truncate group-hover:underline underline-offset-4">${x.k}</span>
+    <div class="space-y-1"><div class="h-3 rounded-sm bg-zinc-100"><div class="bar h-3 rounded-sm bg-zinc-900" style="width:${(x.total ?? 0) / max * 100}%"></div></div>
+      ${s.compare ? `<div class="h-3 rounded-sm bg-zinc-100"><div class="bar h-3 rounded-sm bg-blue-600" style="width:${(x.cmp ?? 0) / max * 100}%"></div></div>` : ''}</div>
+    <span class="text-right tnum">${cell(x.total)}</span></div>`).join('')}</div>`;
+}
+
+function map(R) {
+  if (s.area || s.by === 'year') return `<div class="text-[14px] text-zinc-500 py-10">The map shows places. Switch "Show by" to County to see it.</div>`;
+  const max = Math.max(...R.map(x => x.total ?? 0));
+  return `<div class="grid grid-cols-3 sm:grid-cols-4 gap-1.5">${R.map(x => {
+    const a = (x.total ?? 0) / max;
+    return `<button data-area="${x.k}" class="h-20 rounded-sm p-2 text-left text-[12px] flex flex-col justify-between hover:ring-2 hover:ring-zinc-900" style="background:rgba(24,24,27,${0.08 + a * 0.8});color:${a > .5 ? 'white' : '#18181b'}">
+      <span>${x.k}</span><span class="tnum">${x.total == null ? 'withheld' : fmt(x.total)}</span></button>`;
+  }).join('')}</div><div class="mt-3 text-[12px] text-zinc-500">A real county map goes here; darker means more.</div>`;
+}
+
+function side(R) {
+  const parts = SPLITS[s.split];
+  const sums = parts.map((_, i) => R.reduce((a, r) => a + (r.cells[i] ?? 0), 0)), all = sums.reduce((a, b) => a + b, 0) || 1;
+  return (parts.length ? `<div class="text-[13px] font-medium">By ${T('split', s.split).toLowerCase()}, ${s.area ?? placeName()}</div>
+    <div class="mt-4 space-y-3 text-[13px]">${parts.map((p, i) => `<div><div class="flex justify-between"><span>${p}</span><span class="tnum text-zinc-500">${fmt(sums[i])}</span></div>
+      <div class="mt-1.5 h-2 rounded-sm bg-zinc-100"><div class="bar h-2 rounded-sm bg-zinc-900" style="width:${sums[i] / all * 100}%"></div></div></div>`).join('')}</div>` : `<div class="text-[13px] text-zinc-500">Pick a "Split by" to break the numbers down.</div>`) +
+    `<div class="mt-8 text-[13px] font-medium">Compare</div>
+     ${s.compare ? `<div class="mt-2 flex items-center justify-between rounded-md border border-zinc-200 px-3 h-9 text-[13px]"><span><span class="inline-block w-2 h-2 rounded-full bg-blue-600 mr-2"></span>${T('producers', compareWith(s))}</span><button id="cmpOff" class="text-zinc-500 hover:text-zinc-900">Remove</button></div>`
+       : `<button id="cmpOn" class="mt-2 h-9 w-full rounded-md border border-dashed border-zinc-300 text-[13px] text-zinc-600 hover:bg-zinc-50">+ Compare with ${T('producers', compareWith(s)).toLowerCase()}</button>`}
+     <div class="mt-8 text-[12px] text-zinc-500 leading-relaxed">Source: USDA NASS, ${s.year} Census of Agriculture. Producers counted once per farm.</div>`;
+}
+
+// ---------- Saved searches ----------
+const saved = () => JSON.parse(localStorage.getItem('census-saved') || '[]');
+function renderSaved() {
+  const list = saved();
+  document.getElementById('savedPop').innerHTML = list.length
+    ? list.map((x, i) => `<div class="flex items-center gap-2 rounded-sm hover:bg-zinc-100"><button data-load="${i}" class="flex-1 text-left px-2 py-1.5">${x.name}</button><button data-del="${i}" class="px-2 text-zinc-400 hover:text-zinc-900 text-[12px]">Delete</button></div>`).join('')
+    : `<div class="px-2 py-3 text-zinc-500">No saved searches yet. Use "Save search".</div>`;
+}
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add('hidden'), 1800); }
+
+// ---------- Events ----------
+document.addEventListener('click', e => {
+  const el = e.target.closest('button, [data-area]');
+  const pop = document.getElementById('savedPop');
+  if (!e.target.closest('#savedPop') && !e.target.closest('#savedBtn')) pop.classList.add('hidden');
+  if (!el) { if (!e.target.closest('[data-pop]')) { open = null; render(); } return; }
+  const d = el.dataset;
+  if (d.open) { open = open === d.open ? null : d.open; query = ''; render(); document.getElementById('q')?.focus(); return; }
+  if (d.pick) {
+    open = null; const patch = { [d.pick]: d.v };
+    if (d.pick === 'place') patch.area = null;
+    if (d.pick === 'by') patch.area = null;
+    set(patch); return;
+  }
+  if (d.view) return set({ view: d.view });
+  if (d.sort) return set({ sort: d.sort });
+  if (d.area) return set(s.place === 'US' && AREAS[{ California: 'CA', Iowa: 'IA', Texas: 'TX', Washington: 'WA' }[d.area]] ? { place: { California: 'CA', Iowa: 'IA', Texas: 'TX', Washington: 'WA' }[d.area], area: null } : { area: d.area });
+  if (d.crumb) return set({ place: d.crumb, area: null });
+  if (el.id === 'clear') return set({ ...DEFAULT, producers: 'all', split: 'none', view: s.view });
+  if (el.id === 'save') { const name = prompt('Name this search', title()); if (name) { localStorage.setItem('census-saved', JSON.stringify([{ name, state: s }, ...saved()])); toast('Saved'); } return; }
+  if (el.id === 'savedBtn') { renderSaved(); pop.classList.toggle('hidden'); return; }
+  if (d.load) { set(saved()[+d.load].state); pop.classList.add('hidden'); return; }
+  if (d.del) { const l = saved(); l.splice(+d.del, 1); localStorage.setItem('census-saved', JSON.stringify(l)); renderSaved(); return; }
+  if (el.id === 'cmpOn') return set({ compare: true });
+  if (el.id === 'cmpOff') return set({ compare: false });
+  if (el.id === 'csv') {
+    const R = rows(s), parts = SPLITS[s.split];
+    const csv = [['Name', ...parts, 'Total'].join(','), ...R.map(r => [r.k, ...r.cells.map(c => c ?? '(D)'), r.total ?? '(D)'].join(','))].join('\n');
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), download: 'census.csv' }); a.click(); return;
+  }
+});
+document.addEventListener('input', e => { if (e.target.id === 'q') { query = e.target.value; const pos = e.target.selectionStart; render(); const q = document.getElementById('q'); q.focus(); q.setSelectionRange(pos, pos); } });
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); renderSaved(); document.getElementById('savedPop').classList.toggle('hidden'); }
+  if (e.key === 'Escape') { open = null; document.getElementById('savedPop').classList.add('hidden'); render(); }
+  if (e.key === 'Enter' && e.target.id === 'q') { document.querySelector('[data-pick]')?.click(); }
+});
+render();
+</script>
+</body>
+</html>
