@@ -83,7 +83,19 @@ function why(key, v, s) {
 // ---------- State (also kept in the URL) ----------
 const DEFAULT = { year: '2022', measure: 'farms', producers: 'female', crop: 'all', place: 'CA', by: 'area', split: 'age', view: 'table', area: null, compare: false, sort: 'total' };
 let s = { ...DEFAULT, ...readHash() };
-function readHash() { try { return JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch { return {}; } }
+// Only known values survive a link: anything else falls back to the default (links are rendered as HTML).
+function readHash() {
+  let h; try { h = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch { return {}; }
+  if (!h || typeof h !== 'object') return {};
+  const out = {};
+  for (const k of Object.keys(OPTS)) if (OPTS[k].items.some(i => i.v === h[k])) out[k] = h[k];
+  const place = out.place ?? DEFAULT.place;
+  if (AREAS[place]?.includes(h.area)) out.area = h.area;
+  if (['table', 'chart', 'map'].includes(h.view)) out.view = h.view;
+  if (['total', 'name'].includes(h.sort)) out.sort = h.sort;
+  if (typeof h.compare === 'boolean') out.compare = h.compare;
+  return out;
+}
 function set(patch) { s = { ...s, ...patch }; history.replaceState(null, '', '#' + encodeURIComponent(JSON.stringify(s))); render(); }
 
 // ---------- Sample numbers (deterministic) ----------
