@@ -108,8 +108,8 @@ export function DataView({ data, loading, error, onRetry, rows, cols, cv, setVie
               <tr key={r.key} className="border-b border-border/70 last:border-0 hover:bg-muted/40">
                 <td className="px-3 py-1.5">
                   <span className="inline-flex items-center gap-2">
+                    {placeRows && <span className="inline-grid place-items-center w-[18px] h-[18px] shrink-0 mt-px"><PlaceAvatar id={r.fips ?? r.state ?? r.key} size={18} /></span>}
                     <span>{r.label}</span>
-                    {placeRows && <PlaceAvatar id={r.fips ?? r.state ?? r.key} size={18} />}
                   </span>
                 </td>
                 {data.cols.map((c, j) => <td key={c.key} className="px-3 py-1.5 text-right"><CellView c={data.cells[i]?.[j]} cv={cv} /></td>)}

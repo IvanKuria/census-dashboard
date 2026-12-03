@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, type Suggestion } from '@/lib/api';
 import { toApiError } from '@/lib/errors';
 import { cn } from '@/lib/utils';
-import { TITLES } from './Questions';
+import { TITLES } from './Cascade';
 import { PlaceAvatar } from './PlaceAvatar';
 
 // One box that jumps into the cascade: "female almonds fresno" offers Female, Almonds, Fresno County as picks.
@@ -61,8 +61,8 @@ export function SearchBar({ onPick }: { onPick: (s: Suggestion) => void }) {
               >
                 <span className="w-[92px] shrink-0 text-[12px] text-muted-foreground">{TITLES[s.dim]}</span>
                 <span className="flex items-center gap-2 min-w-0">
+                  {(s.dim === 'state' || s.dim === 'county') && <span className="inline-grid place-items-center w-[18px] h-[18px] shrink-0 mt-px"><PlaceAvatar id={s.value} size={18} /></span>}
                   <span className="text-[14px] break-words">{s.label}</span>
-                  {(s.dim === 'state' || s.dim === 'county') && <PlaceAvatar id={s.value} size={18} />}
                 </span>
                 {s.detail && <span className="text-[12px] text-muted-foreground">{s.detail}</span>}
                 {s.count !== undefined && <span className="ml-auto text-[12px] text-muted-foreground tnum">{s.count.toLocaleString()}</span>}

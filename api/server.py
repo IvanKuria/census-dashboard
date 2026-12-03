@@ -451,7 +451,7 @@ def who_rank(v):
     return WHO_ORDER.index(v) if v in WHO_ORDER else len(WHO_ORDER)
 
 
-SKIP_ALSO = {'topic': {'commodity'}, 'commodity': {'topic'}}
+SKIP_ALSO = {}  # each column narrows by every other pick (the cascade); a dim can name others to ignore
 
 
 def facets(f):
@@ -587,10 +587,10 @@ def series_list(f):
       s AS (SELECT CASE WHEN count(DISTINCT series_id) = 1 THEN any_value(series_id) ELSE any_value(fam) END AS series_id,
               sum(ncat) AS ncat, sum(nvalues) AS nvalues, max({score}) AS score,
               bool_or(breakdown = 'TOTAL') AS is_total, bool_or(who = 'All producers') AS all_prod, list(uid) AS uids,
-              list(DISTINCT who) AS whos
+              list(DISTINCT who) AS whos, min(length(short_desc)) AS namelen
             FROM m u GROUP BY fam),
       page AS (SELECT s.*, count(*) OVER () AS total,
-                 row_number() OVER (ORDER BY s.score DESC, s.is_total DESC, s.all_prod DESC, s.nvalues DESC, s.series_id) AS ord
+                 row_number() OVER (ORDER BY s.score DESC, s.is_total DESC, s.all_prod DESC, s.namelen, s.nvalues DESC, s.series_id) AS ord  -- shortest name = the plain table
                FROM s ORDER BY ord LIMIT ? OFFSET ?)
       SELECT p.series_id, any_value(p.ncat), any_value(p.total), any_value(p.whos),
         list(DISTINCT g.year ORDER BY g.year DESC) FILTER (WHERE g.year IS NOT NULL),

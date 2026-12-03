@@ -1,9 +1,8 @@
 import { useCallback, useMemo, useState } from 'react';
-import { api, DIMS, params, type ColsBy, type Filters, type RowsBy, type Suggestion } from '@/lib/api';
-import { clean, read, toggle, write, type UrlState, type View } from '@/lib/url';
+import { api, params, type ColsBy, type Dim, type Filters, type RowsBy, type Suggestion } from '@/lib/api';
+import { clear, only, read, toggle, write, type UrlState, type View } from '@/lib/url';
 import { useFetch } from '@/lib/useFetch';
-import { Questions, TITLES } from '@/components/Questions';
-import { WhichOne } from '@/components/WhichOne';
+import { Cascade, ORDER, TITLES } from '@/components/Cascade';
 import { Boundary, ErrorNote } from '@/components/Problem';
 import { Pills } from '@/components/Pills';
 import { SearchBar } from '@/components/SearchBar';
@@ -13,20 +12,29 @@ import { SavedMenu } from '@/components/Saved';
 export default function App() {
   const [state, setState] = useState<UrlState>(() => read());
   const commit = useCallback((s: UrlState) => { write(s); setState(s); }, []);
-  const setFilters = (f: Filters) => commit({ ...state, filters: clean(f) });
+  const setFilters = (f: Filters) => commit({ ...state, filters: f });
   const { filters, view } = state;
 
   const key = params(filters).toString();
   const facets = useFetch(key, s => api.facets(filters, s));
   const series = useFetch(key, s => api.series(filters, 80, s));
-  const onPick = (s: Suggestion) => setFilters((filters[s.dim] ?? []).includes(s.value) ? filters : toggle(filters, s.dim, s.value));
 
-  // The table appears as soon as the picks pin down one statistic. Unanswered Where and When get sensible defaults.
+  // The column being worked in: after a pick, move to the next column that still needs a choice.
+  const [active, setActive] = useState<Dim>(() => ORDER.find(d => !filters[d]?.length) ?? 'topic');
+  const advance = (f: Filters, from: Dim) => {
+    const i = ORDER.indexOf(from);
+    const next = ORDER.slice(i + 1).find(d => !f[d]?.length && (facets.data?.facets[d]?.length ?? 2) > 1 && (d !== 'county' || f.state?.length));
+    if (next) setActive(next);
+  };
+  const onOnly = (d: Dim, v: string) => { const f = only(filters, d, v); setFilters(f); if (f[d]?.length) advance(f, d); };
+  const onToggle = (d: Dim, v: string) => setFilters(toggle(filters, d, v));
+  const onPick = (s: Suggestion) => { const f = (filters[s.dim] ?? []).includes(s.value) ? filters : toggle(filters, s.dim, s.value); setFilters(f); setActive(s.dim); };
+
+  // The table appears as soon as the picks pin down one statistic. Unpicked geography and year get sensible defaults.
   const one = filters.series?.length === 1 ? filters.series[0] : series.data?.total === 1 ? series.data.items[0].id : null;
   const picked = series.data?.items.find(s => s.id === one);
   const levels = facets.data?.facets.level?.map(l => l.value) ?? [];
-  const level = filters.level?.length ? filters.level
-    : levels.length ? [filters.county?.length && levels.includes('county') ? 'county' : levels.includes('state') ? 'state' : levels[0]] : undefined;
+  const level = filters.level?.length ? filters.level : levels.length ? [filters.county?.length && levels.includes('county') ? 'county' : levels.includes('state') ? 'state' : levels[0]] : undefined; // a picked state shows the state itself; counties when a county (or County under Geography) is picked
   const latest = facets.data?.facets.year?.map(y => y.value).sort().reverse()[0];
   const years = filters.year?.length ? filters.year : latest ? [latest] : undefined;
   const placeCount = level?.[0] === 'national' ? 1 : level?.[0] === 'state' ? (filters.state?.length || 50) : (filters.county?.length || 2);
@@ -35,16 +43,14 @@ export default function App() {
   const tableFilters = useMemo<Filters | null>(() => (one && level && years ? { ...filters, series: [one], level, year: years } : null), [one, level?.join(), years?.join(), key]);
   const table = useFetch(tableFilters ? `${params(tableFilters)}|${rows}|${cols}` : null, s => api.table(tableFilters!, rows, cols, s));
   const note = [
-    !filters.level?.length && !filters.state?.length && level?.[0] === 'state' ? 'Where: every state. Pick a place to narrow.' : '',
+    !filters.year?.length && latest ? `Showing ${latest}, the latest census. Pick more in Year.` : '',
+    !filters.level?.length && level ? `Geography: ${level[0]}.` : '',
   ].filter(Boolean).join(' ');
   const setView = (v: Partial<View>) => commit({ ...state, view: { ...view, ...v } });
 
   // Picks that match nothing any more (an old link or saved search): name them and offer to drop them.
-  const gone = facets.data ? DIMS.flatMap(d => (d === 'series' || (d === 'county' && !facets.data!.facets.county) ? [] : (filters[d] ?? [])
-    .filter(v => !facets.data!.facets[d]?.some(o => o.value === v)).map(v => ({ d, v })))) : [];
+  const gone = facets.data ? ORDER.flatMap(d => (d === 'series' ? [] : (filters[d] ?? []).filter(v => !facets.data!.facets[d]?.some(o => o.value === v)).map(v => ({ d, v })))) : [];
   const dropGone = () => { let f = filters; for (const g of gone) f = toggle(f, g.d, g.v); setFilters(f); };
-  // Sibling statistics (one per producer group) count once, the same way the Which one? list shows them.
-  const n = series.data?.total ?? facets.data?.series;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -64,34 +70,42 @@ export default function App() {
         {series.error && !facets.error && <ErrorNote error={series.error} onRetry={series.retry} />}
         {gone.length > 0 && (
           <div role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-[13px] text-amber-950">
-            These picks match nothing with the others: {gone.map(g => `${TITLES[g.d]} ${g.v.replace(/^group:/, '')}`).join(', ')}.
+            These picks match nothing with the others: {gone.map(g => `${TITLES[g.d]} ${g.v}`).join(', ')}.
             <button onClick={dropGone} className="ml-2 underline underline-offset-2">Remove them</button>
           </div>
         )}
         <Boundary name="picks">
-          <Pills filters={filters} facets={facets.data} series={series.data} shownYear={filters.year?.length ? undefined : latest} set={setFilters} />
+        <Pills
+          filters={filters} facets={facets.data} series={series.data}
+          onFocus={setActive} onClear={d => setFilters(clear(filters, d))} onClearAll={() => { setFilters({}); setActive('topic'); }}
+        />
         </Boundary>
         <div className="flex items-center justify-between text-[12.5px] text-muted-foreground">
           <span>
-            {n !== undefined ? `${n.toLocaleString()} ${n === 1 ? 'table fits' : 'tables fit'} your answers` : facets.loading ? 'Loading' : ''}
-            {n === 0 && <button onClick={() => setFilters({})} className="ml-2 underline underline-offset-2">Start over</button>}
+            {facets.data ? `${facets.data.series.toLocaleString()} statistics match` : facets.loading ? 'Loading' : ''}
+            {facets.data?.series === 0 && <button onClick={() => { setFilters({}); setActive('topic'); }} className="ml-2 underline underline-offset-2">Start over</button>}
           </span>
-          <span className="hidden sm:inline">Click a name to pick it. Tick boxes to pick several. Pick a group to compare its members.</span>
+          <span>Click a name to pick it. Tick boxes to pick several.</span>
         </div>
-        <Boundary name="questions">
-          <Questions filters={filters} facets={facets.data} series={series.data} set={setFilters} shownYear={filters.year?.length ? undefined : latest} />
-        </Boundary>
-        <Boundary name="choices">
-          <WhichOne filters={filters} facets={facets.data} series={series.data} set={setFilters} />
+        <Boundary name="columns">
+          <Cascade
+            filters={filters} facets={facets.data} series={series.data}
+            active={active} setActive={setActive} onOnly={onOnly} onToggle={onToggle} onClear={d => setFilters(clear(filters, d))}
+          />
         </Boundary>
 
-        <div className="pt-2">
+        <div className="pt-4">
           <Boundary name="table">
             {one
               ? <DataView data={table.stale ? undefined : table.data} loading={table.loading} error={table.error} onRetry={table.retry}
                   rows={rows} cols={cols} cv={view.cv} setView={setView} note={note}
                   csvUrl={tableFilters ? api.csvUrl(tableFilters, rows, cols) : null} />
-              : <p className="text-[13px] text-muted-foreground">{series.data && series.data.total > 12 ? 'Answer a few more questions above to narrow it to one table.' : ''}</p>}
+              : series.data && series.data.total > 1 && (
+                <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-muted/30 px-4 py-3 text-[13px]">
+                  <span><span className="font-medium">Next:</span> pick one of the {series.data.total.toLocaleString()} statistics, and its numbers appear here.</span>
+                  <button onClick={() => setActive('series')} className="h-8 px-3 rounded-md border border-border bg-background hover:bg-muted">Go to Statistic</button>
+                </div>
+              )}
           </Boundary>
         </div>
       </main>

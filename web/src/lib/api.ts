@@ -65,7 +65,7 @@ export async function downloadCsv(url: string, name: string) {
 
 export const api = {
   facets: (f: Filters, s?: AbortSignal) => get<Facets>('facets', params(f), s),
-  series: (f: Filters, limit: number, s?: AbortSignal) => get<SeriesList>('series', params(f, { limit }), s),
+  series: (f: Filters, limit: number, s?: AbortSignal, q?: string) => get<SeriesList>('series', params(f, { limit, q }), s),
   suggest: (q: string, s?: AbortSignal) => get<Suggestion[]>('suggest', params({}, { q }), s),
   table: (f: Filters, rows: RowsBy, cols: ColsBy, s?: AbortSignal) => get<TableData>('table', params(f, { rows, cols }), s),
   csvUrl: (f: Filters, rows: RowsBy, cols: ColsBy) => `/api/csv?${params(f, { rows, cols })}`,
