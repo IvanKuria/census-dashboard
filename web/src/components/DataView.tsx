@@ -601,31 +601,29 @@ export function DataView({
             { value: 'category', label: 'Categories' },
           ]}
         />
-        {effectiveViz === 'table' && (
-          <Seg
-            id="mode"
-            label="Show"
-            value={effectiveMode}
-            onChange={m => setView({ mode: m })}
-            options={[
-              { value: 'values', label: 'Values' },
-              { value: 'pct_total', label: '% of total', disabled: !canPctTotal, title: canPctTotal ? undefined : 'Requires a published parent total' },
-              { value: 'pct_change', label: '% change', disabled: !canPctChange, title: canPctChange ? undefined : 'Pick 2+ years on Columns' },
-            ]}
-          />
-        )}
-        {effectiveViz === 'table' && (
-          <div className="flex items-center gap-3 text-[12px] text-muted-foreground">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-foreground">
-              <input type="checkbox" checked={cv} onChange={e => setView({ cv: e.target.checked })} className="accent-[var(--accent-ink)]" />
-              CV
-            </label>
+        <Seg
+          id="mode"
+          label="Show"
+          value={effectiveMode}
+          onChange={m => setView({ mode: m })}
+          options={[
+            { value: 'values', label: 'Values' },
+            { value: 'pct_total', label: '% of total', disabled: !canPctTotal, title: canPctTotal ? undefined : 'Requires a published parent total' },
+            { value: 'pct_change', label: '% change', disabled: !canPctChange, title: canPctChange ? undefined : 'Pick 2+ years on Columns' },
+          ]}
+        />
+        <div className="flex items-center gap-3 text-[12px] text-muted-foreground">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-foreground">
+            <input type="checkbox" checked={cv} onChange={e => setView({ cv: e.target.checked })} className="accent-[var(--accent-ink)]" />
+            CV
+          </label>
+          {effectiveViz === 'table' && (
             <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-foreground">
               <input type="checkbox" checked={showBars} onChange={e => setShowBars(e.target.checked)} className="accent-[var(--accent-ink)]" />
               Bars
             </label>
-          </div>
-        )}
+          )}
+        </div>
         {effectiveViz === 'table' && data.rows.length > 15 && (
           <div className="relative ml-auto flex items-center">
             <Search className="pointer-events-none absolute left-2 size-3 text-muted-foreground" />
@@ -648,8 +646,18 @@ export function DataView({
 
       {empty && <p className="mt-3 text-[13px] text-muted-foreground">No numbers for these picks. Try another year or geography.</p>}
 
-      {!empty && effectiveViz === 'bars' && <ChartView data={data} rowsBy={rows} onDrillState={onDrillState} onResetPlace={onResetPlace} resetLabel={resetLabel} />}
-      {!empty && effectiveViz === 'map' && <MapView data={data} onDrillState={onDrillState} onResetPlace={onResetPlace} resetLabel={resetLabel} />}
+      {!empty && effectiveViz === 'bars' && (
+        <ChartView
+          data={data} rowsBy={rows} colsBy={cols} cv={cv} mode={effectiveMode}
+          onDrillState={onDrillState} onResetPlace={onResetPlace} resetLabel={resetLabel}
+        />
+      )}
+      {!empty && effectiveViz === 'map' && (
+        <MapView
+          data={data} colsBy={cols} mode={effectiveMode} cv={cv}
+          onDrillState={onDrillState} onResetPlace={onResetPlace} resetLabel={resetLabel}
+        />
+      )}
 
       {!empty && effectiveViz === 'table' && (
         <div ref={scrollRef} className="mt-3 max-h-[620px] overflow-auto rounded-md border border-border">
