@@ -137,15 +137,60 @@ def title_place(name):
     return t.replace('Other (combined) Counties', 'Other counties (combined)')
 
 
+def lower_first(s):
+    if not s:
+        return s
+    w = s.split(' ', 1)[0]
+    if w in ('USDA', 'NAICS', 'American', 'Alaska', 'Christmas', 'Commodity', 'Hispanic', 'Latino', 'Spanish', 'Asian', 'African', 'Hawaiian', 'Pacific', 'Indian', 'Islander'):
+        return s
+    return s[:1].lower() + s[1:]
+
+
+def plain_nass_text(s):
+    """Expand NASS abbreviations in short_desc fragments into plain English."""
+    if not s:
+        return ''
+    s = s.replace(' & ', ' and ').replace('&', ' and ')
+    s = re.sub(r'\(EXCL ([^)]*)\)', r'(excluding \1)', s, flags=re.I)
+    s = re.sub(r'\bEXCL\b', 'excluding', s, flags=re.I)
+    s = re.sub(r'\bINCL\b', 'including', s, flags=re.I)
+    s = re.sub(r'\bGOVT\b', 'government', s, flags=re.I)
+    s = re.sub(r'\bAG\b', 'agricultural', s, flags=re.I)
+    s = re.sub(r'\bMGMT\b', 'management', s, flags=re.I)
+    s = re.sub(r'\bAGE LT (\d+)\b', r'age under \1', s, flags=re.I)
+    s = re.sub(r'\bAGE LE (\d+)\b', r'age \1 or under', s, flags=re.I)
+    s = re.sub(r'\bAGE GE (\d+)\b', r'age \1 and over', s, flags=re.I)
+    s = re.sub(r'\bAGE GT (\d+)\b', r'age over \1', s, flags=re.I)
+    s = re.sub(r'\bLT (\d+)\b', r'under \1', s, flags=re.I)
+    s = re.sub(r'\bLE (\d+)\b', r'\1 or under', s, flags=re.I)
+    s = re.sub(r'\bGE (\d+)\b', r'\1 and over', s, flags=re.I)
+    s = re.sub(r'\bGT (\d+)\b', r'over \1', s, flags=re.I)
+    s = re.sub(r'\bAVG\b', 'average', s, flags=re.I)
+    s = re.sub(r'\bPCT\b', 'percent', s, flags=re.I)
+    s = re.sub(r'\bSQ FT\b', 'square feet', s, flags=re.I)
+    s = re.sub(r'\bCWT\b', 'hundredweight', s, flags=re.I)
+    s = re.sub(r'\bBU\b', 'bushels', s, flags=re.I)
+    s = re.sub(r'\bGCFI\b', 'gross cash farm income', s, flags=re.I)
+    s = re.sub(r'\bNOP\b', 'National Organic Program', s, flags=re.I)
+    s = re.sub(r'\bCCC\b', 'Commodity Credit Corporation', s, flags=re.I)
+    s = s.replace('$ / OPERATION', 'dollars per farm').replace('$ / ACRE', 'dollars per acre')
+    s = re.sub(r'\bIN \$\b', 'in dollars', s, flags=re.I)
+    s = re.sub(r'\s+', ' ', s).strip()
+    return s
+
+
 def cat_sort_key(dc, who_rank):
-    """Natural order for categories: by producer group, then by the first number in the range."""
+    """Natural order for categories: by producer group, then labels.json order (or numeric fallback)."""
+    order = LBL.entry('category', dc).get('order')
+    if isinstance(order, int):
+        return (who_rank, 0, order, 0, dc)
     if dc == 'NOT SPECIFIED':
-        return (-1, 0, 0, dc)
+        return (who_rank, -1, 0, 0, dc)
     inner = dc.split(': (', 1)[-1]
     nums = [float(x.replace(',', '')) for x in re.findall(r'\d[\d,]*\.?\d*', inner)]
     lead = -1.0 if re.search(r'LESS THAN|\bLT\b|UNDER', inner) else (nums[0] if nums else 1e18)
     second = nums[1] if len(nums) > 1 else (1e18 if 'OR MORE' in inner else 0)
-    return (who_rank, lead, second, dc)
+    return (who_rank, 1, lead, second, dc)
 
 
 # ---- labels (data/labels.json, written by the census-labels agent; reloaded when it changes) -------------
@@ -244,6 +289,22 @@ class Data:
         con.executemany('INSERT INTO famap VALUES (?, ?)', list(self.fam_of.items()))
         con.execute('ALTER TABLE units ADD COLUMN fam VARCHAR')
         con.execute('UPDATE units SET fam = COALESCE((SELECT f.fam FROM famap f WHERE f.series_id = units.series_id), series_id)')
+        # include plain-English labels in units.search so "Find in statistic" matches plain words too
+        search_rows = []
+        for uid, grp, com, meas, brk, who, sd in q('SELECT uid, grp, commodity, measure, breakdown, who, short_desc FROM units'):
+            parts = [
+                sd, brk, grp, who,
+                LBL.of('topic', grp), LBL.of('commodity', com),
+                LBL.entry('measure', meas).get('label') or '',
+                '' if brk == 'TOTAL' else LBL.of('breakdown', brk, ''),
+                LBL.of('who', who),
+                plain_nass_text(sd),
+            ]
+            search_rows.append((' '.join(p for p in parts if p).lower(), uid))
+        con.execute('CREATE TEMP TABLE smap (s VARCHAR, uid INTEGER)')
+        con.executemany('INSERT INTO smap VALUES (?, ?)', search_rows)
+        con.execute('UPDATE units SET search = smap.s FROM smap WHERE units.uid = smap.uid')
+        con.execute('DROP TABLE smap')
         self.index = Suggester(self)
         log(f'data loaded in {time.time() - t0:.1f}s:', {t: q(f'SELECT count(*) FROM {t}')[0][0] for t in ('units', 'geo', 'cty')},
             'census rows', self.rows)
@@ -349,10 +410,11 @@ def parse(endpoint, qs):
 
 
 STOP = set('a an and the of in on for by with to from at all data total number farms farm census us usa agriculture ag'.split())
+SERIES_STOP = set('a an and the of in on for by with to from'.split())
 
 
-def q_terms(q):
-    return [stem(w) for w in words(q) if w not in STOP and len(w) > 1]
+def q_terms(q, stop=STOP):
+    return [stem(w) for w in words(q) if w not in stop and len(w) > 1]
 
 
 class Where:
@@ -375,7 +437,7 @@ class Where:
                 parts.append(f"u.{col} IN ({','.join('?' * len(vs))})")
                 ps += vs
         if 'q' not in skips:
-            for t in q_terms(self.f.get('q')):
+            for t in q_terms(self.f.get('q'), SERIES_STOP):
                 parts.append('u.search LIKE ?')
                 ps.append(f'%{t}%')
         return parts, ps
@@ -483,7 +545,7 @@ def facets(f):
         jobs['county'] = (f"SELECT c.county_fips, count(DISTINCT u.series_id) FROM cty c JOIN units u USING (uid) "
                           f"WHERE {' AND '.join(parts)} GROUP BY 1", ps)
     w, ps = W.all_units()
-    jobs['_total'] = (f'SELECT count(DISTINCT u.series_id) FROM units u WHERE {w}', ps)
+    jobs['_total'] = (f'SELECT count(DISTINCT u.fam) FROM units u WHERE {w}', ps)
     # a group's count is the statistics matching ANY member (not a sum of member counts)
     for d in GROUPED:
         gs = D.groups.get(d) or {}
@@ -502,7 +564,19 @@ def facets(f):
     for d, rows in res.items():
         if d == '_total' or d.endswith('#g'):
             continue
-        items = [{'value': str(v), 'label': label_of(d, str(v) if d != 'year' else v, D), 'count': n} for v, n in rows if n]
+        items = []
+        for v, n in rows:
+            if not n:
+                continue
+            sv = str(v)
+            it = {'value': sv, 'label': label_of(d, sv if d != 'year' else v, D), 'count': n}
+            if d in ('topic', 'commodity', 'measure', 'who', 'breakdown'):
+                e = LBL.entry(d, sv)
+                if e.get('help'):
+                    it['help'] = e['help']
+                if e.get('source'):
+                    it['source'] = e['source']
+            items.append(it)
         if d == 'commodity':
             for it in items:
                 it['topic'] = D.topic_of.get(it['value'])
@@ -546,11 +620,13 @@ def series_label(sid, D, who=None):
         return sid
     short_desc, breakdown, commodity = s[1], s[2], s[4]
     lab = LBL.entry('commodity', commodity).get('label')
-    text = short_desc
     if lab and short_desc.startswith(commodity):
-        text = lab + short_desc[len(commodity):].lower()
+        text = lab + plain_nass_text(short_desc[len(commodity):]).lower()
+    else:
+        text = plain_nass_text(short_desc)
+        text = text[:1].upper() + text[1:].lower() if text else short_desc
     if breakdown != 'TOTAL':
-        text += ', by ' + label_of('breakdown', breakdown, D)
+        text += ', by ' + lower_first(label_of('breakdown', breakdown, D))
     return text
 
 
@@ -562,12 +638,15 @@ def family_label(fid, whos, D):
     text = fm['key'].replace(', *', '').replace('*, ', '').replace('*', '')
     lab = LBL.entry('commodity', commodity).get('label')
     if lab and text.startswith(commodity):
-        text = lab + text[len(commodity):].lower()
+        text = lab + plain_nass_text(text[len(commodity):]).lower()
+    else:
+        text = plain_nass_text(text)
+        text = text[:1].upper() + text[1:].lower() if text else text
     groups = {D.group_of['who'].get(w) for w in (whos or [])}
     by = next(iter(groups)).lower() if len(groups) == 1 and None not in groups else 'producer group'
     text += f', by {by}'
     if fm['domain'] != 'TOTAL':
-        text += ' and ' + label_of('breakdown', fm['domain'], D)
+        text += ' and ' + lower_first(label_of('breakdown', fm['domain'], D))
     return text
 
 
@@ -579,7 +658,7 @@ def series_list(f):
     gp = [p for p in gp if not p.startswith('g.level')]  # years and levels shown for the picked places
     gps = [v for v in gps if v not in f.get('level', [])] if f.get('level') else gps
     geo_w = ' AND '.join(['g.uid = u.uid'] + gp)
-    terms = q_terms(f.get('q'))
+    terms = q_terms(f.get('q'), SERIES_STOP)
     score = ' + '.join(['(CASE WHEN lower(u.commodity) LIKE ? THEN 2 ELSE 0 END)'] * len(terms)) or '0'
     # Page first, then years and levels for that page only: doing them for every match took over 10 s.
     sql = f"""
@@ -600,7 +679,7 @@ def series_list(f):
       GROUP BY p.series_id, p.ord ORDER BY p.ord"""
     params = ps + [f'{t}%' for t in terms] + [f['limit'], f['offset']] + gps
     rows = run(D.con, sql, params)
-    total = rows[0][2] if rows else run(D.con, f'SELECT count(DISTINCT u.series_id) FROM units u WHERE {w}', ps)[0][0]
+    total = rows[0][2] if rows else run(D.con, f'SELECT count(DISTINCT u.fam) FROM units u WHERE {w}', ps)[0][0]
     items = []
     for sid, ncat, _, whos, years, levels in rows:
         if sid in D.fam:
@@ -752,9 +831,12 @@ def table(f):
 
     notes = []
     codes = sorted({r['code'] for r in recs if r['code']})
+    code_map = {}
     for c in codes:
         e = LBL.entry('code', c)
-        notes.append(f"{c}: {e.get('help') or e.get('label') or CODE_HELP.get(c, 'A NASS code; see the census appendix.')}")
+        hlp = e.get('help') or CODE_HELP.get(c, 'A NASS code; see the census appendix.')
+        code_map[c] = {'label': e.get('label') or c, 'help': hlp, **({'source': e['source']} if e.get('source') else {})}
+        notes.append(f'{c}: {hlp}')
     if any(r['cv'] is not None for r in recs):
         notes.append('CV is the coefficient of variation, in percent: a measure of how precise an estimate is.')
     if extra:
@@ -765,12 +847,29 @@ def table(f):
         notes.append('Each producer group is its own NASS statistic, shown side by side. They are not added up: '
                      'a producer can be in more than one group, and some numbers are withheld.')
 
+    # Collect cited NASS Appendix B / Glossary definitions for the active series
+    definitions, seen_def = [], set()
+    for sec, val in (('topic', s[6]), ('commodity', s[4]), ('measure', s[5]), ('breakdown', domain)):
+        e = LBL.entry(sec, val)
+        if e.get('help') and e['help'] not in seen_def:
+            seen_def.add(e['help'])
+            definitions.append({'term': e.get('label') or val, 'help': e['help'], 'source': e.get('source')})
+    for wv in sorted(set(cats.values()), key=who_rank):
+        e = LBL.entry('who', wv)
+        if e.get('help') and e['help'] not in seen_def:
+            seen_def.add(e['help'])
+            definitions.append({'term': e.get('label') or wv, 'help': e['help'], 'source': e.get('source')})
+
     total, total_label = (None, None) if is_fam else total_row(f, recs, rows_by, cols_by, col_keys, extra, s, D)
     years_s = sorted(years)
     where = summarize_places(f, places)
     title = (family_label(sid, list(cats.values()), D) if is_fam else series_label(sid, D)) + (f', {where}' if where else '') + (f", {', '.join(map(str, years_s))}" if years_s else '')
-    out = {'id': sid, 'title': title, 'nass': {'short_desc': short_desc, 'domain': domain}, 'unit': unit,
-           'rows': out_rows, 'cols': cols, 'cells': cells, 'quickstats_url': None if is_fam else quickstats_url(f, s, D), 'notes': notes}
+    nass = {'short_desc': short_desc, 'domain': domain}
+    if is_fam:
+        nass['short_descs'] = sorted({r['short_desc'] for r in recs})
+    out = {'id': sid, 'title': title, 'nass': nass, 'unit': unit,
+           'rows': out_rows, 'cols': cols, 'cells': cells, 'codes': code_map, 'definitions': definitions,
+           'quickstats_url': None if is_fam else quickstats_url(f, s, D), 'notes': notes}
     if total:
         out['total'], out['total_label'] = total, total_label
     return out
@@ -951,10 +1050,13 @@ class Suggester:
                 self.names.append((k, cand))
 
         for d, phrases in (('who', {'Race': 'race races racial', 'Sex': 'sex gender', 'Age': 'age ages'}),
-                           ('state', {'Northeast': 'northeast', 'Midwest': 'midwest', 'South': 'south', 'West': 'west'})):
+                           ('state', {'Northeast': 'northeast', 'Midwest': 'midwest', 'South': 'south', 'West': 'west'}),
+                           ('measure', {g: g.replace(' and ', ' ') for g in D.groups.get('measure', {})})):
             for g, ws in phrases.items():
-                for w in ws.split():
-                    add(w, (d, GROUP_PREFIX + g), complete=False)
+                if g in D.groups.get(d, {}):
+                    add(g, (d, GROUP_PREFIX + g), complete=False)
+                    for w in ws.split():
+                        add(w, (d, GROUP_PREFIX + g), complete=False)
         for who, ws in WHO_WORDS.items():
             for w in ws.split():
                 add(w, ('who', who), complete=False)
@@ -966,12 +1068,21 @@ class Suggester:
                 add(lab, ('commodity', c))
         for t in D.count['topic']:
             add(t.replace('&', ' '), ('topic', t))
+            lab = LBL.of('topic', t)
+            if lab != t:
+                add(lab, ('topic', t))
         for m in D.count['measure']:
             stat = m.split('|')[0]
             add(stat, ('measure', m), complete=False)
+            lab = LBL.of('measure', m)
+            if lab != m:
+                add(lab, ('measure', m), complete=False)
         for b in D.count['breakdown']:
             if b != 'TOTAL':
                 add(b, ('breakdown', b), complete=False)
+                lab = LBL.of('breakdown', b)
+                if lab != b:
+                    add(lab, ('breakdown', b), complete=False)
         for a, (name, _) in D.states.items():
             add(name, ('state', a))
             if a.lower() not in AMBIG_CODES:
@@ -1009,21 +1120,31 @@ class Suggester:
             members = D.groups.get(dim, {}).get(group_name(v), [])
             return {'dim': dim, 'value': v, 'label': group_name(v), 'detail': f'All {len(members)} {GROUP_WORD[dim]}s, side by side',
                     'count': max((D.count.get(dim, {}).get(m, 0) for m in members), default=0)}
-        return {'dim': dim, 'value': v, 'label': label_of(dim, v, D), 'detail': detail, 'count': D.count.get(dim, {}).get(v, 0)}
+        out = {'dim': dim, 'value': v, 'label': label_of(dim, v, D), 'detail': detail, 'count': D.count.get(dim, {}).get(v, 0)}
+        if dim == 'county':
+            out['state'] = D.counties[v][0]
+        return out
 
     def suggest(self, q, limit=12):
-        toks = [stem(w) for w in words(q.replace('/', ' '))]
-        raw = words(q)
+        raw = words(q.replace('/', ' '))
+        toks = [stem(w) for w in raw]
         spans, i = [], 0
         while i < len(toks):
             for n in range(min(5, len(toks) - i), 0, -1):
                 k = ' '.join(toks[i:i + n])
                 if k in self.ix:
-                    # a 2-letter state code right after a county name narrows the county ("washington ia")
                     spans.append([k, list(self.ix[k])])
                     i += n
                     break
             else:
+                # a 2-letter state code (even an ambiguous one like IN or OR) right after a county name narrows it
+                code = raw[i].upper() if i < len(raw) else ''
+                if re.fullmatch(r'[A-Z]{2}', code) and code in self.D.states and spans and any(
+                    c[0] == 'county' and self.D.counties[c[1]][0] == code for c in spans[-1][1]
+                ):
+                    spans.append([code.lower(), [('state', code)]])
+                    i += 1
+                    continue
                 if toks[i] not in STOP and i == len(toks) - 1 and len(toks[i]) >= 2:
                     pre = toks[i]
                     hits = [c for k, c in self.names if k.startswith(pre) or (' ' + pre) in (' ' + k)]

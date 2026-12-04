@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import type { Dim, Facets, Filters, SeriesList } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { ORDER, TITLES, optionsFor } from './Cascade';
@@ -28,7 +29,7 @@ export function Pills({ filters, facets, series, onFocus, onClear, onClearAll }:
             <span className="text-muted-foreground">{TITLES[p.d]}:</span>
             <span className="truncate-none break-words text-left">{p.text}</span>
           </button>
-          {!p.implied && <button aria-label={`Clear ${TITLES[p.d]}`} onClick={() => onClear(p.d)} className="grid place-items-center w-5 h-5 rounded-full text-muted-foreground hover:bg-black/5 hover:text-foreground">×</button>}
+          {!p.implied && <button aria-label={`Clear ${TITLES[p.d]}`} onClick={() => onClear(p.d)} className="grid place-items-center w-5 h-5 rounded-full text-muted-foreground hover:bg-black/5 hover:text-foreground"><X className="size-3" /></button>}
         </span>
       ))}
       <button onClick={onClearAll} className="ml-1 text-[12.5px] text-muted-foreground hover:text-foreground">Clear all</button>

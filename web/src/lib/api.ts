@@ -7,7 +7,7 @@ export type Filters = Partial<Record<Dim, string[]>>;
 
 export interface FacetValue {
   value: string; label: string; count: number;
-  kind?: 'group'; members?: string[]; help?: string; // a group ("group:Race") and the values it stands for
+  kind?: 'group'; members?: string[]; help?: string; source?: string; // a group ("group:Race") and the values it stands for
   group?: string;                                   // the group this value belongs to
   topic?: string; state?: string;                   // a crop's topic, a county's state
 }
@@ -19,16 +19,22 @@ export interface Series {
   members?: string[]; // sibling statistics shown side by side (one per producer group)
 }
 export interface SeriesList { total: number; items: Series[] }
-export interface Suggestion { dim: Dim; value: string; label: string; detail?: string; count?: number }
+export interface Suggestion { dim: Dim; value: string; label: string; detail?: string; count?: number; state?: string }
 export interface Cell { value: number | null; code: string | null; cv: number | null }
 export interface TableRow { key: string; label: string; kind?: string; fips?: string; state?: string }
+export interface Definition { term: string; help: string; source?: string }
 export interface TableData {
-  title: string; nass: { short_desc: string; domain: string }; unit: string;
+  id?: string;
+  title: string; nass: { short_desc: string; domain: string; short_descs?: string[] }; unit: string;
   rows: TableRow[]; cols: { key: string; label: string }[]; cells: Cell[][];
+  codes?: Record<string, { label: string; help: string; source?: string }>;
+  definitions?: Definition[];
   total?: Cell[]; total_label?: string; quickstats_url?: string | null; notes?: string[];
 }
 export type RowsBy = 'place' | 'year' | 'category';
 export type ColsBy = 'none' | 'year' | 'category';
+export type DisplayMode = 'values' | 'pct_total' | 'pct_change';
+export type VizMode = 'table' | 'bars' | 'map';
 
 export function params(filters: Filters, extra: Record<string, string | number | undefined> = {}) {
   const p = new URLSearchParams();

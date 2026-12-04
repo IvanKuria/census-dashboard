@@ -1,11 +1,15 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Info, X } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { cn } from '@/lib/utils';
 
 export interface Option {
   value: string; label: string; count?: number; detail?: ReactNode; avatar?: ReactNode;
-  members?: number;   // a group ("Race"): how many it stands for
-  group?: string;     // the group this option belongs to (shown indented under it)
+  members?: number;   // a group ("Race", "West"): how many members it stands for
+  group?: string;     // the group this option belongs to
+  help?: string;      // NASS definition
+  source?: string;    // NASS Appendix B / Glossary citation
 }
 
 interface Props {
@@ -14,102 +18,277 @@ interface Props {
   selected: string[];
   active: boolean;             // the column being worked in is wide; the rest are compact
   onFocus: () => void;
-  onOnly: (v: string) => void; // click a name: pick just this one
-  onToggle: (v: string) => void; // click the box: add or remove it
+  onOnly: (v: string) => void; // click a name or press Enter: pick just this one
+  onToggle: (v: string) => void; // click the box or press Space: add or remove it
   onClear: () => void;
   unit?: string;               // what the counts count, for the tooltip
   onQuery?: (q: string) => void; // search on the server instead of within the loaded options
   footer?: ReactNode;           // a note under the list
+  resetSeq?: number;            // incremented on "Clear all" to reset column search state
 }
 
-// One column of the cascade. Options that no longer exist are simply not offered (the API leaves them out).
-export function Column({ title, options, selected, active, onFocus, onOnly, onToggle, onClear, unit = 'statistics', onQuery, footer }: Props) {
+// One column of the Finder/Quick Stats cascade.
+// - 1-option ("Only option") columns fold into a slim vertical spine when inactive so remaining columns pull into view.
+// - Group options (Census regions, Sex/Race/Age, measure kinds) pin as a compact strip at the top so all individual
+//   options (e.g. all 51 states + flags) stay immediately visible and scrollable below.
+// - Full keyboard navigation: ↑/↓ moves highlight, Enter picks, Space toggles checkbox, typing filters immediately.
+export function Column({ title, options, selected, active, onFocus, onOnly, onToggle, onClear, unit = 'statistics', onQuery, footer, resetSeq }: Props) {
   const [q, setQ] = useState('');
-  const [open, setOpen] = useState<Record<string, boolean>>({});
-  const list = useMemo(() => {
+  const [hi, setHi] = useState(-1);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => { if (!resetSeq) return; setQ(''); onQuery?.(''); }, [resetSeq]);
+
+  const { groups, items } = useMemo(() => {
     const all = options ?? [];
+    const grp = all.filter(o => !!o.members);
+    const nonGrp = all.filter(o => !o.members);
     const s = q.trim().toLowerCase();
-    // Searching shows every match, members included, as a flat list.
-    if (s && onQuery) return all; // the server already searched
-    if (s) return all.filter(o => o.label.toLowerCase().includes(s) || o.value.toLowerCase().includes(s));
-    // Otherwise a group is one entry with its members right under it (when open). Picked entries stay on top,
-    // a group counting as picked when it or any member is, so a picked race never leaves its Race group.
-    const groups = new Set(all.filter(o => o.members).map(o => o.value));
-    const top = all.filter(o => !o.group || !groups.has(o.group));
-    const membersOf = (g: string) => all.filter(o => o.group === g);
-    const isPicked = (o: Option) => selected.includes(o.value) || (!!o.members && membersOf(o.value).some(m => selected.includes(m.value)));
-    const ordered = [...top.filter(isPicked), ...top.filter(o => !isPicked(o))];
-    return ordered.flatMap(o => (o.members ? [o, ...membersOf(o.value)] : [o]));
+    if (s && onQuery) return { groups: grp, items: nonGrp };
+    if (s) {
+      return {
+        groups: grp,
+        items: nonGrp.filter(o => o.label.toLowerCase().includes(s) || o.value.toLowerCase().includes(s)),
+      };
+    }
+    const isPicked = (o: Option) => selected.includes(o.value);
+    return {
+      groups: grp,
+      items: [...nonGrp.filter(isPicked), ...nonGrp.filter(o => !isPicked(o))],
+    };
   }, [options, q, selected, onQuery]);
-  // A group starts open in a short column (12 or fewer options: nothing worth hiding) or when one of its
-  // members is picked; otherwise closed until its button is clicked.
-  const isOpen = (g: string) => open[g] ?? ((options?.length ?? 0) <= 12 || (options ?? []).some(o => o.group === g && selected.includes(o.value)));
-  const implied = !selected.length && options?.length === 1 ? options[0].value : null;
+
+  // Reset row highlight when active column or list length changes
+  useEffect(() => {
+    if (!active) setHi(-1);
+    else if (hi >= items.length) setHi(items.length ? 0 : -1);
+  }, [active, items.length]);
+
+  // Scroll keyboard-highlighted row into view
+  useEffect(() => {
+    if (!active || hi < 0) return;
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-row-idx="${hi}"]`);
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [active, hi]);
+
+  const realCount = options ? options.filter(o => !o.members).length : undefined;
+  const implied = !selected.length && realCount === 1 ? (options?.find(o => !o.members)?.value ?? null) : null;
+  const impliedLabel = implied ? options?.find(o => o.value === implied)?.label : undefined;
   const picked = selected.length > 0;
+  const folded = !active && !picked && implied !== null;
+
+  // Auto-folded slim spine for single-option columns
+  if (folded) {
+    return (
+      <button
+        type="button"
+        onClick={onFocus}
+        title={`${title}: ${impliedLabel} (only option) — click to expand`}
+        className="flex flex-col items-center justify-between w-[42px] shrink-0 border-r border-border last:border-r-0 bg-muted/25 hover:bg-muted/50 py-3 px-1 transition-[width,background-color] duration-200 cursor-pointer"
+      >
+        <span className="size-1.5 rounded-full bg-border" />
+        <span
+          className="text-[11.5px] font-medium text-muted-foreground tracking-wide select-none whitespace-nowrap"
+          style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
+        >
+          {title}
+        </span>
+        <span className="text-[10.5px] text-muted-foreground/70 tnum">1</span>
+      </button>
+    );
+  }
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (!active) return;
+    const inInput = document.activeElement === inputRef.current;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHi(h => Math.min(h + 1, items.length - 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHi(h => Math.max(h - 1, 0));
+    } else if (e.key === 'Enter' && hi >= 0 && items[hi]) {
+      e.preventDefault();
+      onOnly(items[hi].value);
+    } else if (e.key === ' ' && !inInput && document.activeElement?.tagName !== 'BUTTON' && hi >= 0 && items[hi]) {
+      e.preventDefault();
+      onToggle(items[hi].value);
+    } else if (e.key === 'Escape' && q) {
+      e.preventDefault();
+      setQ('');
+      onQuery?.('');
+    } else if (!inInput && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1 && e.key !== ' ' && e.key !== '/' && e.key !== '[') {
+      // Typing immediately filters the focused column
+      if (inputRef.current) {
+        inputRef.current.focus();
+      } else if ((realCount ?? 0) > 0 || onQuery) {
+        setQ(prev => prev + e.key);
+        onQuery?.(q + e.key);
+      }
+    }
+  };
 
   return (
     <section
       onClick={onFocus}
+      onKeyDown={handleKeyDown}
+      tabIndex={active ? 0 : -1}
       className={cn(
-        'flex flex-col shrink-0 border-r border-border last:border-r-0 transition-[width] duration-200 snap-start',
-        active ? 'w-[300px]' : picked || implied ? 'w-[190px]' : 'w-[230px]',
+        'flex flex-col shrink-0 border-r border-border last:border-r-0 transition-[width] duration-200 outline-none',
+        active ? 'w-[300px] bg-background' : picked ? 'w-[196px] bg-muted/[0.15]' : 'w-[228px] bg-background',
       )}
     >
-      <header className="flex items-center gap-2 h-10 px-3 border-b border-border bg-muted/40">
-        <span className={cn('text-[12px] font-semibold uppercase-none tracking-normal', picked ? 'text-[var(--accent-ink)]' : 'text-foreground')}>{title}</span>
-        <span className="text-[12px] text-muted-foreground tnum">{options ? options.length.toLocaleString() : ''}</span>
-        {picked && <button onClick={e => { e.stopPropagation(); onClear(); }} className="ml-auto text-[12px] text-muted-foreground hover:text-foreground">Clear</button>}
+      <header className={cn(
+        'flex items-center gap-2 h-9 px-3 border-b border-border shrink-0',
+        active ? 'bg-muted/50' : 'bg-muted/30',
+      )}>
+        <span className={cn('text-[12px] font-semibold tracking-normal', picked ? 'text-[var(--accent-ink)]' : 'text-foreground')}>{title}</span>
+        <span className="text-[11.5px] text-muted-foreground tnum">{realCount !== undefined ? realCount.toLocaleString() : ''}</span>
+        {!active && q && (
+          <button
+            type="button"
+            onClick={e => { e.stopPropagation(); setQ(''); onQuery?.(''); }}
+            title={`Clear search "${q}"`}
+            className="ml-auto inline-flex items-center gap-0.5 text-[11px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground"
+          >
+            <span className="max-w-[7ch] truncate">{q}</span>
+            <X className="size-3" />
+          </button>
+        )}
+        {picked && (
+          <button
+            type="button"
+            onClick={e => { e.stopPropagation(); onClear(); }}
+            className={cn('text-[11.5px] text-muted-foreground hover:text-foreground', !(!active && q) && 'ml-auto')}
+          >
+            Clear
+          </button>
+        )}
       </header>
 
-      {active && ((options?.length ?? 0) > 7 || (onQuery && q)) && (
-        <input
-          value={q} onChange={e => { setQ(e.target.value); onQuery?.(e.target.value); }} placeholder={`Find in ${title.toLowerCase()}`}
-          className="h-9 px-3 border-b border-border text-[13px] outline-none placeholder:text-muted-foreground focus:bg-muted/30"
-        />
+      {active && ((realCount ?? 0) > 7 || q || onQuery) && (
+        <div className="relative flex items-center border-b border-border shrink-0">
+          <input
+            ref={inputRef}
+            value={q}
+            onChange={e => { setQ(e.target.value); onQuery?.(e.target.value); setHi(0); }}
+            placeholder={`Filter ${title.toLowerCase()}…`}
+            className="w-full h-8 pl-3 pr-7 text-[12.5px] outline-none bg-transparent placeholder:text-muted-foreground focus:bg-muted/25"
+          />
+          {q && (
+            <button
+              type="button" aria-label={`Clear ${title.toLowerCase()} filter`}
+              onClick={e => { e.stopPropagation(); setQ(''); onQuery?.(''); inputRef.current?.focus(); }}
+              className="absolute right-2 text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
       )}
 
-      <div className="flex-1 overflow-y-auto overscroll-contain py-1">
-        {!options && <div className="px-3 py-2 text-[13px] text-muted-foreground">Loading</div>}
-        {options && !list.length && <div className="px-3 py-2 text-[13px] text-muted-foreground">{q ? 'No match' : 'Nothing for these picks'}</div>}
-        {list.filter(o => q || !o.group || !list.some(x => x.value === o.group) || isOpen(o.group)).map(o => {
-          // a member is ticked when its group is picked: the group stands for all of them
+      {/* Pinned group strip: Census regions, Sex/Race/Age, measure kinds — always one click away without hiding the list below */}
+      {groups.length > 0 && !q && (
+        <div className="flex flex-wrap gap-1 px-2.5 py-1.5 border-b border-border/80 bg-muted/15 shrink-0">
+          {groups.map(g => {
+            const on = selected.includes(g.value);
+            return (
+              <button
+                key={g.value}
+                type="button"
+                title={g.help ?? `${g.label} (${g.members})`}
+                onClick={e => { e.stopPropagation(); onOnly(g.value); }}
+                className={cn(
+                  'inline-flex items-center gap-1 h-6 px-2 rounded-sm text-[11.5px] border transition-colors',
+                  on
+                    ? 'border-[var(--accent-ink)] bg-[color-mix(in_oklch,var(--accent-ink)_12%,white)] text-[var(--accent-ink)] font-medium'
+                    : 'border-border bg-background text-foreground/80 hover:bg-muted',
+                )}
+              >
+                <span>{g.label}</span>
+                <span className="text-[10.5px] opacity-65 tnum">{g.members}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div ref={listRef} className="flex-1 overflow-y-auto overscroll-contain py-1">
+        {!options && <div className="px-3 py-2 text-[12.5px] text-muted-foreground">Loading…</div>}
+        {options && !items.length && (
+          <div className="px-3 py-2 text-[12.5px] text-muted-foreground">{q ? 'No match' : 'Nothing for these picks'}</div>
+        )}
+        {items.map((o, idx) => {
           const viaGroup = !!o.group && selected.includes(o.group);
           const on = selected.includes(o.value) || implied === o.value || viaGroup;
-          const indent = !!o.group && !q && list.some(x => x.value === o.group);
+          const highlighted = active && idx === hi;
           return (
-            <div key={o.value} className={cn('group flex items-start gap-2 px-2 mx-1 py-1.5 rounded-sm', indent && 'ml-5',
-              on && !viaGroup ? 'bg-[color-mix(in_oklch,var(--accent-ink)_9%,white)]' : 'hover:bg-muted')}>
+            <div
+              key={o.value}
+              data-row-idx={idx}
+              onMouseEnter={() => { if (active) setHi(idx); }}
+              className={cn(
+                'group flex items-start gap-2 px-2 mx-1 py-1.5 rounded-sm transition-colors',
+                on && !viaGroup
+                  ? 'bg-[color-mix(in_oklch,var(--accent-ink)_9%,white)]'
+                  : highlighted
+                    ? 'bg-muted'
+                    : 'hover:bg-muted/70',
+              )}
+            >
               <Checkbox
-                checked={on} aria-label={`Add ${o.label}`} disabled={implied === o.value || viaGroup}
-                onCheckedChange={() => onToggle(o.value)} onClick={e => e.stopPropagation()}
+                checked={on}
+                aria-label={`Add ${o.label}`}
+                disabled={implied === o.value || (viaGroup && !selected.includes(o.value))}
+                onCheckedChange={() => onToggle(o.value)}
+                onClick={e => e.stopPropagation()}
                 className="mt-[3px] data-[state=checked]:bg-[var(--accent-ink)] data-[state=checked]:border-[var(--accent-ink)]"
               />
-              <div className="flex-1 min-w-0 flex items-start gap-1.5">
-                <button onClick={e => { e.stopPropagation(); onOnly(o.value); }} className="min-w-0 text-left">
+              <div className="flex-1 min-w-0 flex items-start gap-1">
+                <button
+                  type="button"
+                  onClick={e => { e.stopPropagation(); onOnly(o.value); }}
+                  className="flex-1 min-w-0 text-left"
+                >
                   <span className="flex items-start gap-2">
                     {o.avatar && <span className="inline-grid place-items-center w-[18px] h-[18px] shrink-0 mt-px">{o.avatar}</span>}
-                    <span className={cn('text-[13px] leading-snug break-words', (on && !viaGroup) && 'font-medium', o.members && 'font-medium')}>
+                    <span className={cn('text-[13px] leading-snug break-words', (on && !viaGroup) && 'font-medium')}>
                       {o.label}
                     </span>
-
                   </span>
                   {o.detail && active && <span className="block mt-0.5 text-[11px] leading-snug text-muted-foreground break-words">{o.detail}</span>}
                   {implied === o.value && <span className="block text-[11px] text-muted-foreground">Only option</span>}
                 </button>
-                  {o.members && !q ? (
-                    <button type="button" aria-expanded={isOpen(o.value)} aria-label={`${isOpen(o.value) ? 'Hide' : 'Show'} the ${o.members} in ${o.label}`}
-                      onClick={e => { e.stopPropagation(); setOpen(v => ({ ...v, [o.value]: !isOpen(o.value) })); }}
-                      className="mt-px shrink-0 inline-flex items-center gap-1 h-5 px-1.5 rounded-full border border-border text-[11px] text-muted-foreground hover:text-foreground hover:bg-background">
-                      {o.members}
-                      <span className={cn('inline-block transition-transform duration-200', isOpen(o.value) && 'rotate-180')}>▾</span>
-                    </button>
-                  ) : null}
+                {o.help && active && (
+                  <HoverCard openDelay={200} closeDelay={100}>
+                    <HoverCardTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={`Definition of ${o.label}`}
+                        onClick={e => e.stopPropagation()}
+                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 mt-0.5 p-0.5 text-muted-foreground hover:text-foreground transition-opacity shrink-0"
+                      >
+                        <Info className="size-3.5" />
+                      </button>
+                    </HoverCardTrigger>
+                    <HoverCardContent side="right">
+                      <div className="font-medium text-foreground mb-1">{o.label}</div>
+                      <p className="text-muted-foreground">{o.help}</p>
+                      {o.source && <p className="mt-1.5 text-[11px] text-muted-foreground/80 border-t border-border pt-1">{o.source}</p>}
+                    </HoverCardContent>
+                  </HoverCard>
+                )}
               </div>
-              {o.count !== undefined && <span title={`${o.count.toLocaleString()} ${unit}`} className="text-[12px] text-muted-foreground tnum mt-px">{o.count.toLocaleString()}</span>}
+              {o.count !== undefined && (
+                <span title={`${o.count.toLocaleString()} ${unit}`} className="text-[11.5px] text-muted-foreground tnum mt-px shrink-0">
+                  {o.count.toLocaleString()}
+                </span>
+              )}
             </div>
           );
         })}
-        {footer && <div className="px-3 py-2 text-[12px] leading-snug text-muted-foreground">{footer}</div>}
+        {footer && <div className="px-3 py-2 text-[11.5px] leading-snug text-muted-foreground border-t border-border/60 mt-1">{footer}</div>}
       </div>
     </section>
   );

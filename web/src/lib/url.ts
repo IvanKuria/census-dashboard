@@ -1,11 +1,13 @@
 // The whole query lives in the URL (?commodity=ALMONDS&who=Female...), so a link or a saved search is the query itself.
-import { DIMS, type ColsBy, type Dim, type Filters, type RowsBy } from './api';
+import { DIMS, type ColsBy, type Dim, type DisplayMode, type Filters, type RowsBy, type VizMode } from './api';
 
-export interface View { rows: RowsBy | 'auto'; cols: ColsBy | 'auto'; cv: boolean }
+export interface View { rows: RowsBy | 'auto'; cols: ColsBy | 'auto'; cv: boolean; mode: DisplayMode; viz: VizMode }
 export interface UrlState { filters: Filters; view: View }
 
 const ROWS = ['auto', 'place', 'year', 'category'] as const;
 const COLS = ['auto', 'none', 'year', 'category'] as const;
+const MODES = ['values', 'pct_total', 'pct_change'] as const;
+const VIZS = ['table', 'bars', 'map'] as const;
 
 export function read(search = location.search): UrlState {
   const p = new URLSearchParams(search);
@@ -14,13 +16,15 @@ export function read(search = location.search): UrlState {
     const v = p.getAll(d).filter(x => x.length > 0 && x.length < 300);
     if (v.length) filters[d] = [...new Set(v)];
   }
-  const rows = p.get('rows'), cols = p.get('cols');
+  const rows = p.get('rows'), cols = p.get('cols'), mode = p.get('mode'), viz = p.get('viz');
   return {
     filters,
     view: {
       rows: (ROWS as readonly string[]).includes(rows ?? '') ? (rows as View['rows']) : 'auto',
       cols: (COLS as readonly string[]).includes(cols ?? '') ? (cols as View['cols']) : 'auto',
       cv: p.get('cv') === '1',
+      mode: (MODES as readonly string[]).includes(mode ?? '') ? (mode as DisplayMode) : 'values',
+      viz: (VIZS as readonly string[]).includes(viz ?? '') ? (viz as VizMode) : 'table',
     },
   };
 }
@@ -31,6 +35,8 @@ export function write(s: UrlState) {
   if (s.view.rows !== 'auto') p.set('rows', s.view.rows);
   if (s.view.cols !== 'auto') p.set('cols', s.view.cols);
   if (s.view.cv) p.set('cv', '1');
+  if (s.view.mode !== 'values') p.set('mode', s.view.mode);
+  if (s.view.viz !== 'table') p.set('viz', s.view.viz);
   const q = p.toString();
   history.replaceState(null, '', q ? `?${q}` : location.pathname);
 }
