@@ -6,7 +6,7 @@ memory; tables and CSV read the sorted census.parquet for one series at a time.
 
 Standard library HTTP server + DuckDB. Every error is JSON: {"error": {"code", "message", "hint", "param", "request_id"}}.
 """
-import csv, io, json, os, re, sys, time, uuid, hashlib, threading, traceback, pathlib
+import csv, io, json, mimetypes, os, re, sys, time, uuid, hashlib, threading, traceback, pathlib
 import urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -18,10 +18,12 @@ P = ROOT / 'data/parquet'
 CENSUS = P / 'census.parquet'
 LABELS = ROOT / 'data/labels.json'
 QS_CACHE = P / 'quickstats_urls.json'
+DIST = ROOT / 'web/dist'
 sys.path.insert(0, str(ROOT / 'scripts'))
 from build import WHO_ORDER  # noqa: E402  (one list of who values, shared with the build)
 
-PORT = int(os.environ.get('CENSUS_API_PORT', '5535'))
+PORT = int(os.environ.get('PORT') or os.environ.get('CENSUS_API_PORT') or '5535')
+HOST = os.environ.get('CENSUS_API_HOST', '0.0.0.0' if os.environ.get('PORT') else '127.0.0.1')
 QUERY_TIMEOUT = float(os.environ.get('CENSUS_API_TIMEOUT', '10'))  # seconds per query
 MAX_CELLS = 200_000      # table cells (rows x columns) and CSV rows
 MAX_Q = 200              # characters in q
@@ -1258,11 +1260,41 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def serve_static(self, path):
+        if not DIST.is_dir():
+            return False
+        rel = urllib.parse.unquote(path).lstrip('/')
+        dist_root = DIST.resolve()
+        target = (dist_root / rel).resolve() if rel else (dist_root / 'index.html')
+        if not target.is_relative_to(dist_root) or not target.is_file():
+            target = dist_root / 'index.html'
+        if not target.is_file():
+            return False
+        ctype = mimetypes.guess_type(str(target))[0] or 'application/octet-stream'
+        if target.suffix == '.webp':
+            ctype = 'image/webp'
+        elif target.suffix == '.svg':
+            ctype = 'image/svg+xml'
+        elif target.suffix in ('.html', '.js', '.css', '.json'):
+            ctype += '; charset=utf-8'
+        cache = 'public, max-age=86400' if ('/assets/' in f'/{rel}' or '/places/' in f'/{rel}') else 'no-cache'
+        body = target.read_bytes()
+        self.send_response(200)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', cache)
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+        return True
+
     def do_GET(self):
         rid, t0 = uuid.uuid4().hex[:8], time.time()
         status = 200
         try:
             url = urllib.parse.urlsplit(self.path)
+            if not url.path.startswith('/api/') and self.serve_static(url.path):
+                return
             m = re.fullmatch(r'/api/(\w+)/?', url.path)
             name = m.group(1) if m else None
             if name not in ROUTES and name not in ('csv', 'quickstats'):
@@ -1309,8 +1341,8 @@ def main():
     class Server(ThreadingHTTPServer):
         request_queue_size = 256  # the default 5 refuses bursts: the UI sends several requests per pick
         daemon_threads = True
-    srv = Server(('127.0.0.1', PORT), Handler)
-    log(f'census-api listening on http://localhost:{PORT}')
+    srv = Server((HOST, PORT), Handler)
+    log(f'census-api listening on http://{HOST}:{PORT}')
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

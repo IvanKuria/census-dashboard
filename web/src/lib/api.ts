@@ -58,7 +58,21 @@ async function get<T>(path: string, p: URLSearchParams, signal?: AbortSignal): P
 }
 
 /** Download the CSV only if the server produced one; otherwise surface its error instead of saving an error page. */
+const STATIC_MODE = import.meta.env.VITE_STATIC === '1';
+
 export async function downloadCsv(url: string, name: string) {
+  if (STATIC_MODE && url.startsWith('static:')) {
+    const p = new URLSearchParams(url.slice(7));
+    const f: Filters = {};
+    for (const d of DIMS) { const vs = p.getAll(d); if (vs.length) f[d] = vs; }
+    const { staticCsvText } = await import('./staticApi');
+    const out = await staticCsvText(f);
+    const blob = new Blob([out.text], { type: 'text/csv; charset=utf-8' });
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: out.name || name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    return;
+  }
   let res: Response;
   try { res = await fetch(url, { signal: AbortSignal.timeout(60_000) }); }
   catch (e) { throw toApiError(e) ?? e; }
@@ -69,10 +83,18 @@ export async function downloadCsv(url: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
 }
 
-export const api = {
-  facets: (f: Filters, s?: AbortSignal) => get<Facets>('facets', params(f), s),
-  series: (f: Filters, limit: number, s?: AbortSignal, q?: string) => get<SeriesList>('series', params(f, { limit, q }), s),
-  suggest: (q: string, s?: AbortSignal) => get<Suggestion[]>('suggest', params({}, { q }), s),
-  table: (f: Filters, rows: RowsBy, cols: ColsBy, s?: AbortSignal) => get<TableData>('table', params(f, { rows, cols }), s),
-  csvUrl: (f: Filters, rows: RowsBy, cols: ColsBy) => `/api/csv?${params(f, { rows, cols })}`,
-};
+export const api = STATIC_MODE
+  ? {
+      facets: async (f: Filters, _s?: AbortSignal) => (await import('./staticApi')).staticFacets(f),
+      series: async (f: Filters, limit: number, _s?: AbortSignal, q?: string) => (await import('./staticApi')).staticSeries(f, limit, q ?? ''),
+      suggest: async (q: string, _s?: AbortSignal) => (await import('./staticApi')).staticSuggest(q),
+      table: async (f: Filters, rows: RowsBy, cols: ColsBy, _s?: AbortSignal) => (await import('./staticApi')).staticTable(f, rows, cols),
+      csvUrl: (f: Filters, rows: RowsBy, cols: ColsBy) => `static:${params(f, { rows, cols })}`,
+    }
+  : {
+      facets: (f: Filters, s?: AbortSignal) => get<Facets>('facets', params(f), s),
+      series: (f: Filters, limit: number, s?: AbortSignal, q?: string) => get<SeriesList>('series', params(f, { limit, q }), s),
+      suggest: (q: string, s?: AbortSignal) => get<Suggestion[]>('suggest', params({}, { q }), s),
+      table: (f: Filters, rows: RowsBy, cols: ColsBy, s?: AbortSignal) => get<TableData>('table', params(f, { rows, cols }), s),
+      csvUrl: (f: Filters, rows: RowsBy, cols: ColsBy) => `/api/csv?${params(f, { rows, cols })}`,
+    };
